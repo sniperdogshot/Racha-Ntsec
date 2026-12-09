@@ -18,6 +18,7 @@ const ATTRS = [
   { k: 'passe', l: 'Passe' },
   { k: 'finalizacao', l: 'Finalização' },
   { k: 'resistencia', l: 'Resistência' },
+  { k: 'garra', l: 'Garra' },
 ];
 
 const TEAM_COLORS = [
@@ -662,52 +663,129 @@ views.artilharia = () => {
   </div>`;
 };
 
+/* ---------------- card do jogador ---------------- */
+
+// bandeira desenhada (o emoji 🇧🇷 vira "BR" no Windows)
+const FLAG_SVG = `<svg viewBox="0 0 30 21" width="30" height="21"><rect width="30" height="21" rx="2" fill="#009b3a"/>
+  <path d="M15 2.5 27 10.5 15 18.5 3 10.5z" fill="#fedf00"/><circle cx="15" cy="10.5" r="4.6" fill="#002776"/>
+  <path d="M10.6 9.6q4.4-1 8.8 1.6" stroke="#fff" stroke-width=".9" fill="none"/></svg>`;
+function drawFlag(ctx, x, y, w, h) {
+  ctx.fillStyle = '#009b3a'; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = '#fedf00'; ctx.beginPath();
+  ctx.moveTo(x + w / 2, y + h * .12); ctx.lineTo(x + w * .9, y + h / 2); ctx.lineTo(x + w / 2, y + h * .88); ctx.lineTo(x + w * .1, y + h / 2);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#002776'; ctx.beginPath(); ctx.arc(x + w / 2, y + h / 2, h * .22, 0, Math.PI * 2); ctx.fill();
+}
+// formato do card (escudo): mesmo polígono no CSS (clip-path) e no canvas do compartilhamento
+const CARD_SHAPE = [[0, 11], [9, 9], [21, 6.5], [33, 4], [42, 1.5], [50, 0], [58, 1.5], [67, 4], [79, 6.5], [91, 9], [100, 11],
+  [100, 84], [88, 89], [70, 94], [50, 100], [30, 94], [12, 89], [0, 84]];
+const CARD_CLIP = `polygon(${CARD_SHAPE.map(([x, y]) => `${x}% ${y}%`).join(', ')})`;
+
+const CARD_ABBR = { forca: 'FOR', velocidade: 'VEL', habilidade: 'HAB', defesa: 'DEF', passe: 'PAS', finalizacao: 'FIN', resistencia: 'RES', garra: 'GAR' };
+
+/** Números do card na escala 0–99 (nota 1–10 × 10). Sem atributo, usa a nota geral. */
+function cardData(p, R) {
+  const r = R[p.id];
+  const to99 = v => v == null ? null : Math.min(99, Math.round(v * 10));
+  const pick = keys => {
+    const vals = keys.map(k => r.attrs[k]).filter(v => v != null);
+    return to99(vals.length ? avg(vals) : r.nota);
+  };
+  const ovr = to99(r.nota);
+  return {
+    ovr,
+    tier: ovr == null ? 'bronze' : ovr >= 80 ? 'gold' : ovr >= 65 ? 'silver' : 'bronze',
+    pos: p.position ? POS_SHORT[p.position] : '—',
+    // todas as habilidades, na mesma ordem do cadastro: FOR VEL HAB DEF / PAS FIN RES
+    stats: ATTRS.map(a => ({ l: CARD_ABBR[a.k], name: a.l, v: pick([a.k]) })),
+  };
+}
+
+function playerCard(p, R) {
+  const d = cardData(p, R);
+  const initials = p.name.split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  return `
+  <div class="pcard tier-${d.tier}" style="clip-path:${CARD_CLIP}">
+    <div class="pcard-inner" style="clip-path:${CARD_CLIP}">
+      <div class="pcard-side">
+        <div class="ovr">${d.ovr ?? '--'}</div>
+        <div class="side-pos">${d.pos}</div>
+        <div class="side-flag">${FLAG_SVG}</div>
+        <div class="side-brand">NTSEC FC</div>
+      </div>
+      <div class="pcard-main">
+        <div class="pcard-photo" ${p.photo ? `style="background-image:url('${esc(p.photo)}')"` : ''}>${p.photo ? '' : `<span>${esc(initials)}</span>`}</div>
+        <div class="pcard-panel">
+          <div class="pcard-name">${esc(p.name)}</div>
+          <div class="pcard-divider"></div>
+          <div class="pcard-stats">${d.stats.map(x => `<div title="${x.name}"><span>${x.l}</span><b>${x.v ?? '--'}</b></div>`).join('')}</div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+const ICONS = {
+  gol: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 18V7h16v11"/><circle cx="12" cy="14" r="1.8" fill="currentColor" stroke="none"/></svg>`,
+  assist: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l6 6-6 6M13 6l6 6-6 6"/></svg>`,
+  jogos: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="1.5"/><path d="M12 6v12"/><circle cx="12" cy="12" r="2.5"/></svg>`,
+  part: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.5 6 .8-4.4 4.1 1.1 6L12 16.6 6.7 19.4l1.1-6L3.4 9.3l6-.8z"/></svg>`,
+  media: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19l5-6 4 3 7-9"/></svg>`,
+  voto: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4 10-10"/></svg>`,
+};
+
+function statItem(icon, label, value) {
+  return `<div class="pstat"><div class="pstat-ic">${ICONS[icon]}</div><div><span>${label}</span><b>${value}</b></div></div>`;
+}
+
 views.perfil = () => {
   const R = computeRatings();
   const sorted = [...state.players].sort(byName);
   if (!state.ui.profile || !player(state.ui.profile)) state.ui.profile = sorted[0]?.id || '';
   const p = player(state.ui.profile);
-  const select = `<select data-change="profile" style="width:100%">${sorted.map(x => `<option value="${x.id}" ${x.id === state.ui.profile ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
+  const select = `<select data-change="profile" class="profile-select">${sorted.map(x => `<option value="${x.id}" ${x.id === state.ui.profile ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
   if (!p) return `<div class="card">${select}</div><div class="empty">Cadastre jogadores primeiro.</div>`;
 
   const r = R[p.id];
+  const period = state.ui.profilePeriod || 'all';
+  const years = [...new Set(state.matches.map(m => m.date.slice(0, 4)))].sort().reverse();
+  const tot = computeTotals(period)[p.id] || { g: 0, a: 0, j: 0 };
   const ranked = state.players.filter(x => R[x.id].nota != null).sort((a, b) => R[b.id].nota - R[a.id].nota);
   const rankPos = ranked.findIndex(x => x.id === p.id) + 1;
-  const tot = computeTotals('all')[p.id] || { g: 0, a: 0, j: 0 };
-  const allTot = computeTotals('all');
-  const artRank = tot.g ? Object.values(allTot).filter(t => t.g > tot.g).length + 1 : null;
-  const garRank = tot.a ? Object.values(allTot).filter(t => t.a > tot.a).length + 1 : null;
   const history = sortedMatches().filter(m => playedIn(m.stats[p.id])).slice(0, 10);
   const hasAttrs = ATTRS.some(a => r.attrs[a.k] != null);
 
   return `
-  <div class="card">${select}</div>
-  <div class="card">
-    <div class="profile-head">
-      ${avatar(p, 'lg')}
-      <div style="flex:1;min-width:160px">
-        <h2 style="margin-bottom:4px">${esc(p.name)}</h2>
-        <div>${posTags(p)} ${p.active === false ? '<span class="pos none">INATIVO</span>' : ''}</div>
-        <div class="muted small" style="margin-top:6px">${r.n} voto(s)${rankPos ? ` · ${rankPos}º de ${ranked.length} no ranking de notas` : ''}</div>
-      </div>
-      <div style="text-align:center">
-        <div class="big-nota nota ${notaClass(r.nota)}" style="background:none">${fmt(r.nota)}</div>
-        <div class="muted small">nota</div>
-      </div>
-    </div>
-    <div class="row" style="margin-top:12px">
-      <button class="btn sm" data-action="edit-player" data-id="${p.id}">✏️ Editar</button>
-      <button class="btn sm" data-action="go-vote">🗳️ Votar</button>
-    </div>
+  <div class="profile-top">
+    ${select}
+    <button class="link-btn" data-action="edit-player" data-id="${p.id}">Editar</button>
+  </div>
+  <h1 class="page-title">${esc(p.name)}</h1>
+  <div class="muted small" style="margin:-6px 0 4px">${[p.position, p.position2].filter(Boolean).join(' · ') || 'Sem posição'}${rankPos ? ` · ${rankPos}º no ranking de notas` : ''} · ${r.n} voto(s)${p.active === false ? ' · inativo' : ''}</div>
+
+  <div class="card-stage">${playerCard(p, R)}</div>
+  <div style="text-align:center;margin-bottom:22px">
+    <button class="pill-btn" data-action="share-card" data-id="${p.id}">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 5l6 6-6 6M20 11H10a6 6 0 0 0-6 6v1"/></svg>
+      Compartilhar card
+    </button>
   </div>
 
   <div class="card">
-    <div class="stats">
-      <div class="stat"><b>${tot.j}</b><span>jogos</span></div>
-      <div class="stat"><b>${tot.g}</b><span>gols${artRank ? ` · ${artRank}º` : ''}</span></div>
-      <div class="stat"><b>${tot.a}</b><span>assistências${garRank ? ` · ${garRank}º` : ''}</span></div>
-      <div class="stat"><b>${fmt(tot.j ? tot.g / tot.j : 0, 2)}</b><span>gols/jogo</span></div>
-      <div class="stat"><b>${tot.g + tot.a}</b><span>participações</span></div>
+    <div class="row">
+      <h3 style="margin:0;font-size:1.25rem">Estatísticas</h3><div class="spacer"></div>
+      <select data-change="profilePeriod" class="ghost-select">
+        <option value="all">Geral</option>
+        ${years.map(y => `<option value="${y}" ${period === y ? 'selected' : ''}>${y}</option>`).join('')}
+      </select>
+    </div>
+    <div class="pstats">
+      ${statItem('gol', 'Gols', tot.g)}
+      ${statItem('assist', 'Assists.', tot.a)}
+      ${statItem('jogos', 'Jogos', tot.j)}
+      ${statItem('part', 'Particip.', tot.g + tot.a)}
+      ${statItem('media', 'Gols/jogo', fmt(tot.j ? tot.g / tot.j : 0, 2))}
+      ${statItem('voto', 'Nota', fmt(r.nota))}
     </div>
   </div>
 
@@ -729,6 +807,127 @@ views.perfil = () => {
   </div>`;
 };
 
+/* ---------------- compartilhar card (gera PNG no canvas) ---------------- */
+
+const TIER_COLORS = {
+  gold: { a: '#f6dd8a', b: '#b98b2e', panel: ['#a8853a', '#6e5320'], text: '#2a1d05' },
+  silver: { a: '#f2f2f2', b: '#9c9c9c', panel: ['#8d8d8d', '#5c5c5c'], text: '#ffffff' },
+  bronze: { a: '#e8b184', b: '#8a5631', panel: ['#94603a', '#5e3a20'], text: '#ffffff' },
+};
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+async function renderCardCanvas(p, R, withPhoto = true) {
+  const d = cardData(p, R);
+  const T = TIER_COLORS[d.tier];
+  const W = 600, H = 860, cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  const glow = ctx.createRadialGradient(W / 2, H / 2, 50, W / 2, H / 2, 420);
+  glow.addColorStop(0, '#2a2a2a'); glow.addColorStop(1, '#000');
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+
+  const cx = 90, cy = 70, cw = 420, ch = 640, inset = 9;
+  const shape = (x, y, w, h) => {
+    ctx.beginPath();
+    CARD_SHAPE.forEach(([px, py], i) => ctx[i ? 'lineTo' : 'moveTo'](x + w * px / 100, y + h * py / 100));
+    ctx.closePath();
+  };
+  // borda metálica
+  const border = ctx.createLinearGradient(cx, cy, cx + cw, cy + ch);
+  border.addColorStop(0, T.a); border.addColorStop(.5, T.b); border.addColorStop(1, T.a);
+  shape(cx, cy, cw, ch); ctx.fillStyle = border; ctx.fill();
+  // interior
+  const ix = cx + inset, iy = cy + inset, iw = cw - inset * 2, ih = ch - inset * 2;
+  ctx.save(); shape(ix, iy, iw, ih); ctx.clip();
+  const sideW = iw * .26;
+  // painel inferior
+  const panelY = iy + ih * .54;
+  const pg = ctx.createLinearGradient(0, panelY, 0, iy + ih);
+  pg.addColorStop(0, T.panel[0]); pg.addColorStop(1, T.panel[1]);
+  ctx.fillStyle = pg; ctx.fillRect(ix, iy, iw, ih);
+  // foto
+  const photoX = ix + sideW, photoW = iw - sideW, photoH = panelY - iy;
+  let drewPhoto = false;
+  if (withPhoto && p.photo) {
+    try {
+      const img = await loadImage(p.photo);
+      const s = Math.max(photoW / img.width, photoH / img.height);
+      const w = img.width * s, h = img.height * s;
+      ctx.save(); ctx.beginPath(); ctx.rect(photoX, iy, photoW, photoH); ctx.clip();
+      ctx.drawImage(img, photoX + (photoW - w) / 2, iy + (photoH - h) / 2, w, h);
+      ctx.restore();
+      drewPhoto = true;
+    } catch { /* sem foto */ }
+  }
+  if (!drewPhoto) {
+    ctx.fillStyle = '#3a3a3a'; ctx.fillRect(photoX, iy, photoW, photoH);
+    ctx.fillStyle = '#bbb'; ctx.font = 'bold 90px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(p.name.split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase(), photoX + photoW / 2, iy + photoH / 2 + 30);
+  }
+  // faixa lateral
+  ctx.fillStyle = '#161616'; ctx.fillRect(ix, iy, sideW, ih);
+  ctx.save(); ctx.beginPath(); ctx.rect(ix, iy, sideW, ih); ctx.clip();
+  ctx.strokeStyle = 'rgba(255,255,255,.04)'; ctx.lineWidth = 6;
+  for (let k = 0; k < sideW + ih; k += 16) { ctx.beginPath(); ctx.moveTo(ix + k, iy); ctx.lineTo(ix + k - ih, iy + ih); ctx.stroke(); }
+  ctx.restore();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = '#fff';
+  ctx.font = 'italic 900 58px system-ui, sans-serif'; ctx.fillText(String(d.ovr ?? '--'), ix + sideW / 2, iy + 120);
+  ctx.font = '600 24px system-ui, sans-serif'; ctx.fillStyle = '#ddd'; ctx.fillText(d.pos, ix + sideW / 2, iy + 162);
+  drawFlag(ctx, ix + sideW / 2 - 22, iy + 182, 44, 30);
+  ctx.save(); ctx.translate(ix + sideW / 2 + 12, iy + ih * .66); ctx.rotate(-Math.PI / 2);
+  ctx.font = '800 34px system-ui, sans-serif'; ctx.fillStyle = '#e5e5e5'; ctx.fillText('NTSEC FC', 0, 0); ctx.restore();
+  // nome e atributos
+  const mx = photoX + photoW / 2;
+  ctx.fillStyle = T.text; ctx.font = '800 38px system-ui, sans-serif';
+  let name = p.name; while (ctx.measureText(name).width > photoW - 30 && name.length > 3) name = name.slice(0, -2) + '…';
+  ctx.fillText(name, mx, panelY + 48);
+  // linha fina separando nome e números
+  ctx.globalAlpha = .35; ctx.fillStyle = T.text; ctx.fillRect(photoX + photoW * .1, panelY + 64, photoW * .8, 2); ctx.globalAlpha = 1;
+  // 8 habilidades: 2 linhas de 4
+  const colW = (photoW - 24) / 4;
+  d.stats.forEach((x, i) => {
+    const sx = photoX + 12 + colW * (i % 4) + colW / 2;
+    const y0 = panelY + 96 + Math.floor(i / 4) * 70;
+    ctx.globalAlpha = .75; ctx.font = '600 19px system-ui, sans-serif'; ctx.fillText(x.l, sx, y0);
+    ctx.globalAlpha = 1; ctx.font = '500 34px system-ui, sans-serif'; ctx.fillText(String(x.v ?? '--'), sx, y0 + 34);
+  });
+  ctx.restore();
+  // rodapé
+  ctx.fillStyle = '#c6f432'; ctx.font = '700 26px system-ui, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('⚽ Racha NTSEC FC', W / 2, H - 50);
+  return cv;
+}
+
+async function shareCard(id) {
+  const p = player(id), R = computeRatings();
+  let blob;
+  try {
+    const cv = await renderCardCanvas(p, R, true);
+    blob = await new Promise((res, rej) => { try { cv.toBlob(res, 'image/png'); } catch (e) { rej(e); } });
+  } catch {
+    // aberto como arquivo local, o navegador bloqueia ler a foto da pasta: gera sem foto
+    const cv = await renderCardCanvas(p, R, false);
+    blob = await new Promise(res => cv.toBlob(res, 'image/png'));
+  }
+  const file = new File([blob], `card-${normName(p.name).replace(/\W+/g, '-')}.png`, { type: 'image/png' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: `Card de ${p.name}` }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('Card baixado');
+}
+
 function radar(attrs) {
   const size = 280, c = size / 2, R = 100, n = ATTRS.length;
   const pt = (i, v) => {
@@ -736,15 +935,15 @@ function radar(attrs) {
     return [c + Math.cos(ang) * R * v / 10, c + Math.sin(ang) * R * v / 10];
   };
   const rings = [2.5, 5, 7.5, 10].map(v =>
-    `<polygon points="${ATTRS.map((_, i) => pt(i, v).join(',')).join(' ')}" fill="none" stroke="#24492f"/>`).join('');
+    `<polygon points="${ATTRS.map((_, i) => pt(i, v).join(',')).join(' ')}" fill="none" stroke="#2c2c2e"/>`).join('');
   const axes = ATTRS.map((a, i) => {
     const [x, y] = pt(i, 10), [lx, ly] = pt(i, 12.6);
-    return `<line x1="${c}" y1="${c}" x2="${x}" y2="${y}" stroke="#24492f"/>
-      <text x="${lx}" y="${ly}" fill="#8fb39c" font-size="11" text-anchor="middle" dominant-baseline="middle">${a.l}</text>`;
+    return `<line x1="${c}" y1="${c}" x2="${x}" y2="${y}" stroke="#2c2c2e"/>
+      <text x="${lx}" y="${ly}" fill="#8e8e93" font-size="11" text-anchor="middle" dominant-baseline="middle">${a.l}</text>`;
   }).join('');
   const poly = ATTRS.map((a, i) => pt(i, attrs[a.k] || 0).join(',')).join(' ');
   return `<svg class="radar" viewBox="-40 0 ${size + 80} ${size}">${rings}${axes}
-    <polygon points="${poly}" fill="rgba(52,211,153,.3)" stroke="#34d399" stroke-width="2"/></svg>`;
+    <polygon points="${poly}" fill="rgba(198,244,50,.25)" stroke="#c6f432" stroke-width="2"/></svg>`;
 }
 
 /* ---------------- sorteio equilibrado ---------------- */
@@ -1014,6 +1213,7 @@ const actions = {
     $('[data-attr-val]', row).textContent = fmt(voted);
     $('[data-attr-src]', row).textContent = voted != null ? 'votos' : '—';
   },
+  'share-card': el => shareCard(el.dataset.id),
   'pick-photo': el => { editingPhoto = el.dataset.src; refreshPhotoPreview(); },
   'clear-photo': () => { editingPhoto = ''; refreshPhotoPreview(); },
   'upload-photo': () => $('#file-photo').click(),
@@ -1221,6 +1421,7 @@ const changes = {
   },
   period: el => { state.ui.period = el.value; save(); render(); },
   profile: el => { state.ui.profile = el.value; save(); render(); },
+  profilePeriod: el => { state.ui.profilePeriod = el.value; save(); render(); },
 };
 
 /* ---------------- render / eventos ---------------- */
