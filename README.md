@@ -5,7 +5,7 @@ App web para organizar o racha: notas definidas pelo organizador, sorteio de tim
 ## Como usar
 
 Abra o `index.html` no navegador (ou publique no GitHub Pages: *Settings → Pages → Deploy from branch → main / root*).
-Não precisa instalar nada. Os dados ficam salvos no navegador (localStorage).
+Não precisa instalar nada. Sem nuvem, os dados ficam só no navegador (localStorage). Com o Supabase ligado (veja abaixo), todo mundo que abre o link vê e edita os mesmos dados.
 
 ## Vários rachas
 
@@ -38,10 +38,23 @@ A primeira tela é **Escolha o racha**. Cada racha (grupo) tem os próprios joga
   O sorteio equilibra a nota média, as posições (a secundária conta meio jogador naquele setor, e Goleiro tem peso maior) e as habilidades. Cada time mostra quantos jogadores tem em cada setor (DEF/MEI/ATA) e a média de cada atributo. “Outra opção” gera uma divisão diferente que continua equilibrada. Os times podem ser copiados para o WhatsApp.
 - **Rachas**: cada racha fica salvo com nome, data, times, gols e assistências, e dá para ter quantos quiser (até vários no mesmo dia). Crie com “+ Novo racha” ou direto do Sorteio com “Criar racha com esses times”. Dentro do racha, lance gols e assistências com + e −. O placar de gols de cada time é somado sozinho. Rachas antigos podem ser abertos, editados ou excluídos.
 - **Destaques**: rankings de ⭐ melhores notas, 🛡️ melhores defensores (laterais, zagueiros e volantes, pela Defesa), 🎯 melhores meias (volantes e meias, por Passe e Habilidade), ⚡ melhores atacantes (por Finalização e Velocidade), ⚽ artilheiros e 🅰️ garçons. Nos rankings por setor conta a posição principal e a secundária, e quem não tem esses atributos entra com a nota geral. Artilheiros e garçons podem ser filtrados no geral, por ano, por mês ou por racha.
-- **Perfil**: card do jogador com overall (nota × 10, de 0 a 99), posição, bandeira, foto e as 7 habilidades (FOR, VEL, HAB, DEF, PAS, FIN, RES, GAR, de 0 a 99; sem valor, usa o overall). O card fica dourado a partir de 80, prata de 65 a 79 e bronze abaixo de 65. “Compartilhar card” gera uma imagem PNG para mandar no WhatsApp. Abaixo do card ficam as estatísticas (geral ou por ano), os atributos e os últimos rachas. A foto só sai na imagem compartilhada quando o app está publicado, por exemplo no GitHub Pages; aberto direto do arquivo, o navegador bloqueia a foto.
+- **Perfil**: card do jogador com overall (nota × 10, de 0 a 99), posição, bandeira, foto e as 8 habilidades (FOR, VEL, HAB, DEF, PAS, FIN, RES, GAR, de 0 a 99; sem valor, usa o overall). O card fica dourado a partir de 80, prata de 65 a 79 e bronze abaixo de 65. “Compartilhar card” gera uma imagem PNG para mandar no WhatsApp. Abaixo do card ficam as estatísticas (geral ou por ano), os atributos e os últimos rachas. A foto só sai na imagem compartilhada quando o app está publicado, por exemplo no GitHub Pages; aberto direto do arquivo, o navegador bloqueia a foto.
 
 ## Dados
 
 - A primeira carga do NTSEC FC traz os jogadores e as fotos, **sem notas**. As notas são definidas no ✏️ de cada jogador.
 - *Zerar notas* (em Jogadores → Dados) apaga as notas e as habilidades de todos os jogadores do racha aberto. Jogadores, rachas, gols e assistências continuam.
 - *Exportar/Importar backup* serve para passar os dados para outro aparelho.
+
+## Nuvem (Supabase): todo mundo vê as mesmas notas
+
+1. Crie um projeto grátis em [supabase.com](https://supabase.com) (deixe *Enable Data API* marcado).
+2. No projeto, abra **SQL Editor → New query**, cole o conteúdo de [`supabase.sql`](supabase.sql) e clique em **Run**.
+3. Em **Project Settings → API**, copie a *Project URL* e a chave *anon public* (ou *publishable*) para [`js/config.js`](js/config.js).
+4. Publique (commit + push). O ícone ☁️ no topo indica que está sincronizado; ⚠️ indica sem conexão (o que você mudar fica no aparelho e é enviado quando a conexão voltar).
+
+Como funciona:
+- Cada jogador, racha salvo, presença, sorteio e lista do jogo é uma linha da tabela `racha_items`. O app manda só o que mudou, e as mudanças chegam na hora para quem está com o site aberto.
+- Quem tem o link pode ver e editar. A chave do `config.js` é pública por natureza; não coloque ali a chave *service_role*.
+- A primeira pessoa a abrir um racha com a nuvem vazia envia os dados que tem no aparelho. Se um aparelho que já tinha notas abrir depois e encontrar dados diferentes na nuvem, ele guarda os dele e mostra em Jogadores → Dados a opção **Recuperar dados deste aparelho**.
+- A aba aberta, o filtro e o jogador do perfil continuam sendo de cada aparelho.

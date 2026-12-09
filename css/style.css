@@ -336,3 +336,8 @@ body.home .tabs, body.home .switch-btn { display: none; }
 }
 .group-card.new { border-style: dashed; }
 .group-card.new .group-badge { background: var(--card2); color: var(--accent); font-size: 1.6rem; }
+
+/* sincronização com a nuvem */
+.sync { margin-left: auto; font-size: .8rem; color: var(--muted); white-space: nowrap; }
+.sync.err { color: #ff6b6b; }
+.notice { background: var(--accent-dim); border-radius: 12px; padding: 10px 12px; margin: 8px 0 12px; font-size: .88rem; line-height: 1.4; }

@@ -1,7 +1,8 @@
 'use strict';
 
 /* =========================================================
-   Racha NTSEC FC — app em JS puro, dados no localStorage
+   Racha NTSEC FC — app em JS puro. Dados no navegador (localStorage)
+   e, se js/config.js estiver preenchido, no Supabase (js/cloud.js)
    ========================================================= */
 
 /* Cada racha (grupo) tem seus próprios dados no navegador.
@@ -17,7 +18,8 @@ function loadGroups() {
   localStorage.setItem(GROUPS_KEY, JSON.stringify(g));
   return g;
 }
-const saveGroups = () => localStorage.setItem(GROUPS_KEY, JSON.stringify(groups));
+const saveGroupsLocal = () => localStorage.setItem(GROUPS_KEY, JSON.stringify(groups));
+const saveGroups = () => { saveGroupsLocal(); cloudSaveGroups(); };
 let groups = loadGroups();
 let group = null;   // racha aberto (null = página inicial)
 
@@ -134,11 +136,12 @@ function migrate(s) {
 
 let state = null;
 
-function save() {
+function saveLocal() {
   if (!group || !state) return;
   try { localStorage.setItem(groupKey(group.id), JSON.stringify(state)); }
-  catch (e) { alert('Não foi possível salvar (armazenamento cheio?). Exporte um backup.'); }
+  catch (e) { if (!cloud.on) alert('Não foi possível salvar (armazenamento cheio?). Exporte um backup.'); }
 }
+function save() { saveLocal(); cloudSave(); }
 
 const player = id => state.players.find(p => p.id === id);
 const match = id => state.matches.find(m => m.id === id);
@@ -250,7 +253,18 @@ views.jogadores = () => {
 
   <div class="card" style="margin-top:18px">
     <h3>Dados</h3>
-    <p class="muted small">Tudo fica salvo neste navegador. Exporte um backup para levar para outro aparelho ou guardar.</p>
+    <p class="muted small">${cloud.on
+      ? 'Tudo fica salvo na nuvem: quem abrir o link vê e edita as mesmas notas, jogadores e rachas.'
+      : 'Tudo fica salvo neste navegador. Exporte um backup para levar para outro aparelho ou guardar.'}</p>
+    ${localStorage.getItem(bkpKey(group.id)) ? `
+    <div class="notice">
+      <b>Este aparelho tinha dados diferentes dos da nuvem.</b> Eles foram guardados aqui.
+      Se as notas certas eram as deste aparelho, use <b>Recuperar</b>: elas substituem as da nuvem para todo mundo.
+      <div class="row wrap" style="margin-top:8px">
+        <button class="btn sm primary" data-action="restore-local">Recuperar dados deste aparelho</button>
+        <button class="btn sm" data-action="discard-local">Descartar</button>
+      </div>
+    </div>` : ''}
     <div class="row wrap">
       <button class="btn" data-action="export-json">⬇️ Exportar backup</button>
       <button class="btn" data-action="import-json">⬆️ Importar backup</button>
@@ -1396,7 +1410,7 @@ function refreshPhotoPreview() {
   $$('.photo-grid .avatar').forEach(el => el.classList.toggle('on', el.dataset.src === editingPhoto));
 }
 
-function closeModal() { $('#modal').classList.add('hidden'); $('#modal').innerHTML = ''; }
+function closeModal() { $('#modal').classList.add('hidden'); $('#modal').innerHTML = ''; flushDirtyView(); }
 
 function resizeImage(file, max = 320) {
   return new Promise((resolve, reject) => {
@@ -1453,6 +1467,7 @@ const actions = {
     if (!confirm(`Excluir o racha "${g.name}" e TODOS os dados dele neste aparelho?\n(Exporte um backup antes, se quiser guardar.)`)) return;
     if (prompt(`Para confirmar, digite o nome do racha: ${g.name}`)?.trim().toLowerCase() !== g.name.toLowerCase()) return toast('Nome não confere, nada foi excluído');
     localStorage.removeItem(groupKey(g.id));
+    cloudDeleteGroup(g.id);
     groups = groups.filter(x => x.id !== g.id); saveGroups(); render();
   },
   tab: el => { state.ui.tab = el.dataset.tab; save(); render(); window.scrollTo(0, 0); },
@@ -1501,6 +1516,7 @@ const actions = {
     }
     const data = { name, position: $('#f-pos').value, position2: $('#f-pos2').value, photo: editingPhoto, active: $('#f-active').checked, attrsManual: { ...editingAttrs }, notaManual: editingNota };
     if (data.position2 === data.position) data.position2 = '';
+    if (id && !player(id)) { closeModal(); render(); return toast('Esse jogador foi excluído por outra pessoa'); }
     if (id) Object.assign(player(id), data);
     else state.players.push({ id: uid(), ...data });
     save(); closeModal(); render(); toast('Salvo');
@@ -1635,8 +1651,24 @@ const actions = {
     for (const p of state.players) { delete p.notaManual; delete p.attrsManual; }
     save(); render(); toast('Notas zeradas');
   },
+  'restore-local': () => {
+    let data = null;
+    try { data = JSON.parse(localStorage.getItem(bkpKey(group.id))); } catch { /* corrompido */ }
+    if (!data || !Array.isArray(data.players)) { localStorage.removeItem(bkpKey(group.id)); return render(); }
+    const when = data.savedAt ? ` (guardados em ${new Date(data.savedAt).toLocaleString('pt-BR')})` : '';
+    if (!confirm(`Trocar os dados da nuvem pelos deste aparelho${when}?\n\n${data.players.length} jogadores e ${(data.matches || []).length} racha(s). Isso vale para todo mundo.`)) return;
+    const d = defaultState();
+    state = migrate({ ...d, ...data, ui: state.ui });
+    delete state.savedAt;
+    localStorage.removeItem(bkpKey(group.id));
+    save(); render(); toast('Dados recuperados');
+  },
+  'discard-local': () => {
+    if (!confirm('Descartar os dados guardados deste aparelho? Fica valendo o que está na nuvem.')) return;
+    localStorage.removeItem(bkpKey(group.id)); render();
+  },
   reset: () => {
-    if (!confirm('Apagar TODOS os dados deste navegador? (Exporte um backup antes!)')) return;
+    if (!confirm(cloud.on ? `Apagar TODOS os dados de "${group.name}" para todo mundo? (Exporte um backup antes!)` : 'Apagar TODOS os dados deste navegador? (Exporte um backup antes!)')) return;
     const keepSeed = group.seed && confirm('Recarregar a lista inicial de jogadores?');
     state = defaultState();
     if (keepSeed && window.SEED) applySeed(state, window.SEED);
@@ -1713,6 +1745,7 @@ const changes = {
 /* ---------------- página inicial: escolher ou criar um racha ---------------- */
 
 function groupSummary(g) {
+  if (cloud.summary && cloud.summary[g.id]) return cloud.summary[g.id];
   let data = null;
   try { data = JSON.parse(localStorage.getItem(groupKey(g.id))); } catch { /* sem dados */ }
   if (!data) return { players: g.seed && window.SEED ? window.SEED.players.length : 0, matches: 0, last: null };
@@ -1757,6 +1790,8 @@ function boot() {
   closeModal();
   render();
   window.scrollTo(0, 0);
+  if (group) cloudOpen();
+  else if (cloud.on) loadSummary().then(() => { if (!group) render(); });
 }
 window.addEventListener('hashchange', boot);
 
@@ -1838,3 +1873,4 @@ $('#file-photo').addEventListener('change', async e => {
 });
 
 boot();
+cloudInit();
