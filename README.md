@@ -1,0 +1,28 @@
+# ⚽ Racha NTSEC FC
+
+App web para organizar o racha: notas, votação, sorteio de times equilibrados, registro dos rachas (gols e assistências) e perfil dos jogadores.
+
+## Como usar
+
+Abra o `index.html` no navegador (ou publique no GitHub Pages: *Settings → Pages → Deploy from branch → main / root*).
+Não precisa instalar nada. Os dados ficam salvos no navegador (localStorage).
+
+## Abas
+
+- **Jogadores**: cadastro com nome, foto, posição principal e secundária (Goleiro, Lateral, Zagueiro, Volante, Meia, Atacante), ranking por nota e backup. No ✏️ dá para ajustar as habilidades de 1 a 10. O valor ajustado vale no lugar da média dos votos, e o ↺ volta a usar os votos.
+- **Votação**: quem vota escolhe o próprio nome e dá nota de 1 a 10 para cada jogador (não vota em si mesmo). Também pode avaliar os atributos (Força, Velocidade, Habilidade, Defesa, Passe, Finalização, Resistência), mas isso é opcional. A nota final é a média dos votos.
+- **Sorteio**: marque quem vai jogar, na ordem de chegada. Escolha o **nº de times**, os **jogadores por time** ou os dois:
+  - só nº de times: todos os confirmados são divididos entre os times;
+  - só jogadores por time: forma times completos e, se sobrar gente, um time incompleto;
+  - os dois: forma os times completos, e quem chegou por último fica de fora como próximo.
+
+  O sorteio equilibra a nota média, as posições (a secundária conta meio jogador naquele setor, e Goleiro tem peso maior) e as habilidades. Cada time mostra quantos jogadores tem em cada setor (DEF/MEI/ATA) e a média de cada atributo. “Outra opção” gera uma divisão diferente que continua equilibrada. Os times podem ser copiados para o WhatsApp.
+- **Rachas**: cada racha fica salvo com nome, data, times, gols e assistências, e dá para ter quantos quiser (até vários no mesmo dia). Crie com “+ Novo racha” ou direto do Sorteio com “Criar racha com esses times”. Dentro do racha, lance gols e assistências com + e −. O placar de gols de cada time é somado sozinho. Rachas antigos podem ser abertos, editados ou excluídos.
+- **Destaques**: rankings de ⭐ melhores notas, 🛡️ melhores defensores (laterais, zagueiros e volantes, pela Defesa), 🎯 melhores meias (volantes e meias, por Passe e Habilidade), ⚡ melhores atacantes (por Finalização e Velocidade), ⚽ artilheiros e 🅰️ garçons. Nos rankings por setor conta a posição principal e a secundária, e quem não tem esses atributos entra com a nota geral. Artilheiros e garçons podem ser filtrados no geral, por ano, por mês ou por racha.
+- **Perfil**: foto, nota, posição no ranking, gráfico de atributos, jogos, gols, assistências e últimos rachas.
+
+## Dados
+
+- A primeira carga usa os votos do formulário (`Notebook/respostas.csv`), com a escala de 1–5 convertida para 1–10.
+- Para receber votos de várias pessoas em celulares diferentes, uma opção é usar um Google Forms com escala de 1 a 10 e importar o CSV em *Jogadores → Importar votos (CSV Google Forms)*.
+- *Exportar/Importar backup* serve para passar os dados para outro aparelho.

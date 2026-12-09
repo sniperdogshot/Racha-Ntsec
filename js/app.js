@@ -1,0 +1,1292 @@
+'use strict';
+
+/* =========================================================
+   Racha NTSEC FC — app em JS puro, dados no localStorage
+   ========================================================= */
+
+const STORAGE_KEY = 'racha-ntsec-v1';
+
+const POSITIONS = ['Goleiro', 'Lateral', 'Zagueiro', 'Volante', 'Meia', 'Atacante'];
+const POS_SHORT = { Goleiro: 'GOL', Lateral: 'LAT', Zagueiro: 'ZAG', Volante: 'VOL', Meia: 'MEI', Atacante: 'ATA' };
+const POS_LINE = { Goleiro: 'gol', Lateral: 'def', Zagueiro: 'def', Volante: 'mei', Meia: 'mei', Atacante: 'ata' };
+
+const ATTRS = [
+  { k: 'forca', l: 'Força' },
+  { k: 'velocidade', l: 'Velocidade' },
+  { k: 'habilidade', l: 'Habilidade' },
+  { k: 'defesa', l: 'Defesa' },
+  { k: 'passe', l: 'Passe' },
+  { k: 'finalizacao', l: 'Finalização' },
+  { k: 'resistencia', l: 'Resistência' },
+];
+
+const TEAM_COLORS = [
+  { name: 'Azul', hex: '#3b82f6', emoji: '🔵' },
+  { name: 'Vermelho', hex: '#ef4444', emoji: '🔴' },
+  { name: 'Verde', hex: '#22c55e', emoji: '🟢' },
+  { name: 'Amarelo', hex: '#eab308', emoji: '🟡' },
+  { name: 'Roxo', hex: '#a855f7', emoji: '🟣' },
+  { name: 'Laranja', hex: '#f97316', emoji: '🟠' },
+];
+
+const DEFAULT_NOTA = 5; // usado no sorteio para quem ainda não tem votos
+
+/* ---------------- utilidades ---------------- */
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const uid = () => Math.random().toString(36).slice(2, 10);
+const avg = arr => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+const fmt = (n, d = 1) => (n == null || isNaN(n)) ? '—' : Number(n).toFixed(d);
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const fmtDate = iso => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
+const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const fmtMonth = ym => { const [y, m] = ym.split('-'); return `${MONTHS[+m - 1]}/${y}`; };
+const normName = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const shuffle = arr => { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.add('hidden'), 2200);
+}
+
+/* ---------------- estado ---------------- */
+
+function defaultState() {
+  return {
+    version: 1,
+    players: [],            // {id, name, position, position2, photo, active}
+    votes: {},              // votes[voterKey][playerId] = {nota, attrs:{k:v}, at}
+    matches: [],            // rachas salvos: {id, date, title, teams:[[id]]|null, stats:{playerId:{g,a,played}}, createdAt}
+    presence: [],           // ids marcados para o sorteio
+    lastDraw: null,         // {teams:[[id]], at}
+    ui: { tab: 'jogadores', voter: '', profile: '', matchId: '', period: 'all', nTeams: 2, perTeam: 0, balPos: true, balAttr: true },
+  };
+}
+
+function applySeed(s, seed) {
+  const byName = {};
+  for (const p of seed.players || []) {
+    const player = { id: uid(), name: p.name, position: '', position2: '', photo: p.photo || '', active: true };
+    s.players.push(player);
+    byName[normName(p.name)] = player.id;
+  }
+  for (const v of seed.votes || []) {
+    const bucket = s.votes[v.voter] = {};
+    for (const [name, nota] of Object.entries(v.notas)) {
+      const pid = byName[normName(name)];
+      if (pid) bucket[pid] = { nota, attrs: {}, at: 0 };
+    }
+  }
+}
+
+function load() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const s = JSON.parse(raw);
+      const d = defaultState();
+      return migrate({ ...d, ...s, ui: { ...d.ui, ...(s.ui || {}) } });
+    }
+  } catch (e) { console.error(e); }
+  const s = defaultState();
+  if (window.SEED) applySeed(s, window.SEED);
+  return s;
+}
+
+// versões antigas guardavam a súmula por data (stats[date]); vira um racha salvo por data
+function migrate(s) {
+  if (!Array.isArray(s.matches)) s.matches = [];
+  if (s.stats && typeof s.stats === 'object') {
+    for (const [date, rows] of Object.entries(s.stats)) {
+      if (Object.keys(rows).length) s.matches.push({ id: uid(), date, title: `Racha ${fmtDate(date).slice(0, 5)}`, teams: null, stats: rows, createdAt: Date.now() });
+    }
+    delete s.stats;
+  }
+  if (s.ui && s.ui.tab === 'partidas') s.ui.tab = 'rachas';
+  return s;
+}
+
+let state = load();
+
+function save() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+  catch (e) { alert('Não foi possível salvar (armazenamento cheio?). Exporte um backup.'); }
+}
+
+const player = id => state.players.find(p => p.id === id);
+const match = id => state.matches.find(m => m.id === id);
+const sortedMatches = () => [...state.matches].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+const playedIn = r => !!(r && (r.played || r.g || r.a));
+const matchLabel = m => `${m.title} · ${fmtDate(m.date)}`;
+const activePlayers = () => state.players.filter(p => p.active !== false);
+const byName = (a, b) => a.name.localeCompare(b.name, 'pt-BR');
+
+/* ---------------- cálculos ---------------- */
+
+function computeRatings() {
+  const acc = {};
+  for (const p of state.players) acc[p.id] = { notas: [], attrs: Object.fromEntries(ATTRS.map(a => [a.k, []])) };
+  for (const bucket of Object.values(state.votes)) {
+    for (const [pid, v] of Object.entries(bucket)) {
+      if (!acc[pid]) continue;
+      if (v.nota) acc[pid].notas.push(v.nota);
+      for (const a of ATTRS) if (v.attrs && v.attrs[a.k]) acc[pid].attrs[a.k].push(v.attrs[a.k]);
+    }
+  }
+  const out = {};
+  for (const [pid, r] of Object.entries(acc)) {
+    const attrs = {}, attrsVotes = {}, attrSrc = {};
+    const manual = player(pid)?.attrsManual || {};
+    let attrVotes = 0;
+    for (const a of ATTRS) {
+      attrsVotes[a.k] = r.attrs[a.k].length ? avg(r.attrs[a.k]) : null;
+      attrVotes = Math.max(attrVotes, r.attrs[a.k].length);
+      // valor ajustado na mão (em Jogadores → ✏️) tem prioridade sobre a média dos votos
+      if (manual[a.k] != null) { attrs[a.k] = manual[a.k]; attrSrc[a.k] = 'manual'; }
+      else { attrs[a.k] = attrsVotes[a.k]; attrSrc[a.k] = attrs[a.k] != null ? 'votos' : null; }
+    }
+    out[pid] = { nota: r.notas.length ? avg(r.notas) : null, n: r.notas.length, attrs, attrsVotes, attrSrc, attrVotes };
+  }
+  return out;
+}
+
+function notaClass(n) {
+  if (n == null) return '';
+  if (n >= 8) return 't4';
+  if (n >= 6) return 't3';
+  if (n >= 4) return 't2';
+  return 't1';
+}
+
+function computeTotals(period = 'all') {
+  const tot = {};
+  for (const m of state.matches) {
+    if (period.startsWith('m:') ? m.id !== period.slice(2) : (period !== 'all' && !m.date.startsWith(period))) continue;
+    for (const [pid, s] of Object.entries(m.stats)) {
+      const t = tot[pid] || (tot[pid] = { g: 0, a: 0, j: 0 });
+      t.g += s.g || 0;
+      t.a += s.a || 0;
+      if (s.played || s.g || s.a) t.j += 1;
+    }
+  }
+  return tot;
+}
+
+/* ---------------- componentes ---------------- */
+
+function avatar(p, cls = '') {
+  const initials = p.name.split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  if (p.photo) return `<div class="avatar ${cls}" style="background-image:url('${esc(p.photo)}')"></div>`;
+  return `<div class="avatar ${cls}">${esc(initials)}</div>`;
+}
+
+function posTags(p) {
+  const tags = [p.position, p.position2].filter(Boolean)
+    .map(pos => `<span class="pos ${POS_LINE[pos]}">${POS_SHORT[pos]}</span>`).join('');
+  return tags || '<span class="pos none">S/ POS</span>';
+}
+
+function notaBadge(n) {
+  return `<span class="nota ${notaClass(n)}">${fmt(n)}</span>`;
+}
+
+/* ---------------- views ---------------- */
+
+const views = {};
+
+views.jogadores = () => {
+  const R = computeRatings();
+  const list = [...state.players].sort((a, b) => (R[b.id].nota ?? -1) - (R[a.id].nota ?? -1) || byName(a, b));
+  const semPos = state.players.filter(p => !p.position).length;
+  return `
+  <div class="card">
+    <div class="row wrap">
+      <h2 style="margin:0">Jogadores <span class="muted">(${state.players.length})</span></h2>
+      <div class="spacer"></div>
+      <button class="btn primary" data-action="new-player">+ Novo jogador</button>
+    </div>
+    ${semPos ? `<p class="muted small">${semPos} jogador(es) sem posição — toque em ✏️ para definir. A posição ajuda o sorteio a equilibrar os times.</p>` : ''}
+  </div>
+  <input type="search" class="search" placeholder="Buscar jogador..." data-filter=".plist .prow">
+  <div class="plist">
+    ${list.map((p, i) => `
+      <div class="prow clickable ${p.active === false ? 'off' : ''}" data-name="${esc(normName(p.name))}" data-action="open-profile" data-id="${p.id}">
+        <span class="muted small" style="width:22px;text-align:right">${R[p.id].nota != null ? i + 1 : ''}</span>
+        ${avatar(p)}
+        <div class="info">
+          <div class="name">${esc(p.name)}</div>
+          <div>${posTags(p)} <span class="muted small">${R[p.id].n} voto(s)</span></div>
+        </div>
+        ${notaBadge(R[p.id].nota)}
+        <button class="btn icon" data-action="edit-player" data-id="${p.id}" title="Editar">✏️</button>
+      </div>`).join('') || '<div class="empty">Nenhum jogador ainda.</div>'}
+  </div>
+
+  <div class="card" style="margin-top:18px">
+    <h3>Dados</h3>
+    <p class="muted small">Tudo fica salvo neste navegador. Exporte um backup para levar para outro aparelho ou guardar.</p>
+    <div class="row wrap">
+      <button class="btn" data-action="export-json">⬇️ Exportar backup</button>
+      <button class="btn" data-action="import-json">⬆️ Importar backup</button>
+      <button class="btn" data-action="import-csv">📄 Importar votos (CSV Google Forms)</button>
+      <button class="btn danger" data-action="reset">Apagar tudo</button>
+    </div>
+  </div>`;
+};
+
+views.votacao = () => {
+  const voter = state.ui.voter;
+  const voterPlayer = voter.startsWith('p:') ? player(voter.slice(2)) : null;
+  const options = [...state.players].sort(byName)
+    .map(p => `<option value="p:${p.id}" ${voter === 'p:' + p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+
+  let body = '<div class="empty">Escolha quem está votando para começar.</div>';
+  if (voter) {
+    const mine = state.votes[voter] || {};
+    const targets = activePlayers().filter(p => !voterPlayer || p.id !== voterPlayer.id).sort(byName);
+    const done = targets.filter(p => mine[p.id]?.nota).length;
+    body = `
+      <div class="card">
+        <div class="row"><b id="vote-progress-txt">${done}/${targets.length} avaliados</b><div class="spacer"></div>
+          <button class="btn sm danger" data-action="clear-my-votes">Limpar meus votos</button></div>
+        <div class="progress"><div id="vote-progress" style="width:${targets.length ? done / targets.length * 100 : 0}%"></div></div>
+        <p class="muted small" style="margin-bottom:0">Dê a nota geral de 1 a 10. Se quiser, abra “Atributos” para avaliar cada habilidade (opcional). Salva automaticamente.</p>
+      </div>
+      <input type="search" class="search" placeholder="Buscar jogador..." data-filter=".vote-list .vote-card">
+      <div class="vote-list">
+        ${targets.map(p => voteCard(p, mine[p.id])).join('')}
+      </div>`;
+  }
+
+  return `
+  <div class="card">
+    <h2>Votação</h2>
+    <div class="row wrap">
+      <select data-change="voter" style="flex:1">
+        <option value="">— Quem está votando? —</option>
+        ${options}
+        ${voter.startsWith('n:') ? `<option value="${esc(voter)}" selected>${esc(voter.slice(2))}</option>` : ''}
+      </select>
+      <button class="btn" data-action="voter-other">Outra pessoa</button>
+    </div>
+    <p class="muted small" style="margin-bottom:0">A nota final de cada jogador é a média de todos os votos. Ninguém vota em si mesmo.</p>
+  </div>
+  ${body}`;
+};
+
+function voteCard(p, v) {
+  const nota = v?.nota || 0;
+  const attrs = v?.attrs || {};
+  const scale = (attr, val, mini) => `<div class="scale ${mini ? 'mini' : ''}">${Array.from({ length: 10 }, (_, i) => i + 1)
+    .map(n => `<button class="${n === val ? 'on' : ''}" data-action="vote" data-id="${p.id}" data-attr="${attr}" data-val="${n}">${n}</button>`).join('')}</div>`;
+  return `
+  <div class="card vote-card" data-name="${esc(normName(p.name))}">
+    <div class="row">${avatar(p)}<div class="info"><b>${esc(p.name)}</b><div>${posTags(p)}</div></div></div>
+    ${scale('', nota, false)}
+    <details>
+      <summary>Atributos (opcional)</summary>
+      ${ATTRS.map(a => `<div class="attr-vote"><span class="lbl">${a.l}</span>${scale(a.k, attrs[a.k] || 0, true)}</div>`).join('')}
+    </details>
+  </div>`;
+}
+
+views.sorteio = () => {
+  const R = computeRatings();
+  const list = activePlayers().sort(byName);
+  const sel = new Set(state.presence);
+  const n = state.ui.nTeams, k = state.ui.perTeam || 0;
+  const order = state.presence.filter(id => player(id));
+  return `
+  <div class="card">
+    <h2>Sorteio de times</h2>
+    <div class="row wrap">
+      <label class="field" style="margin:0"><span>Nº de times</span>
+        <select data-change="nTeams">
+          <option value="0" ${!n ? 'selected' : ''}>Automático</option>
+          ${[2, 3, 4, 5, 6, 7, 8].map(x => `<option value="${x}" ${x === n ? 'selected' : ''}>${x} times</option>`).join('')}
+        </select>
+      </label>
+      <label class="field" style="margin:0"><span>Jogadores por time</span>
+        <select data-change="perTeam">
+          <option value="0" ${!k ? 'selected' : ''}>Automático</option>
+          ${[3, 4, 5, 6, 7, 8, 9, 10, 11].map(x => `<option value="${x}" ${x === k ? 'selected' : ''}>${x} por time</option>`).join('')}
+        </select>
+      </label>
+    </div>
+    <div class="row wrap" style="margin-top:10px">
+      <label class="check"><input type="checkbox" data-change="balPos" ${state.ui.balPos ? 'checked' : ''}> Equilibrar posições</label>
+      <label class="check"><input type="checkbox" data-change="balAttr" ${state.ui.balAttr ? 'checked' : ''}> Equilibrar habilidades</label>
+    </div>
+    <p class="muted small"><b id="presence-count">${sel.size}</b> confirmados · <span id="per-team">${perTeamTxt(sel.size)}</span></p>
+    <button class="btn primary big" data-action="draw">⚽ Sortear times</button>
+  </div>
+
+  <div id="draw-result">${renderDraw()}</div>
+
+  <div class="card">
+    <div class="row wrap"><h3 style="margin:0">Quem vai jogar?</h3>
+      <span class="muted small">o número é a ordem de chegada</span><div class="spacer"></div>
+      <button class="btn sm" data-action="presence-all">Todos</button>
+      <button class="btn sm" data-action="presence-none">Nenhum</button>
+    </div>
+    <input type="search" class="search" style="margin-top:10px" placeholder="Buscar jogador..." data-filter=".presence-list .prow">
+    <div class="plist presence-list">
+      ${list.map(p => `
+        <label class="prow clickable" data-name="${esc(normName(p.name))}">
+          <input type="checkbox" data-change="presence" data-id="${p.id}" ${sel.has(p.id) ? 'checked' : ''}>
+          <span class="arrival muted small" data-arrival="${p.id}">${sel.has(p.id) ? order.indexOf(p.id) + 1 + 'º' : ''}</span>
+          ${avatar(p)}
+          <div class="info"><div class="name">${esc(p.name)}</div><div>${posTags(p)}</div></div>
+          ${notaBadge(R[p.id].nota)}
+        </label>`).join('')}
+    </div>
+  </div>`;
+};
+
+/**
+ * Calcula o formato do sorteio a partir de nº de times e jogadores por time.
+ *  - só nº de times: divide todos os confirmados
+ *  - só jogadores por time: times completos + 1 time incompleto com quem sobrar
+ *  - os dois: monta os times completos; quem passar do limite fica de fora (ordem de chegada)
+ */
+function drawPlan(count) {
+  let n = state.ui.nTeams || 0;
+  const k = state.ui.perTeam || 0;
+  if (!n && !k) n = 2;
+  if (!count) return null;
+  if (n && !k) {
+    n = Math.min(n, count);
+    return { sizes: Array.from({ length: n }, (_, i) => Math.floor(count / n) + (i < count % n ? 1 : 0)), out: 0 };
+  }
+  if (!n) {
+    const sizes = Array(Math.floor(count / k)).fill(k);
+    if (count % k) sizes.push(count % k);
+    return { sizes, out: 0 };
+  }
+  if (count >= n * k) return { sizes: Array(n).fill(k), out: count - n * k };
+  // não tem gente para completar todos: divide igualmente entre os times
+  n = Math.min(n, count);
+  return { sizes: Array.from({ length: n }, (_, i) => Math.floor(count / n) + (i < count % n ? 1 : 0)), out: 0, short: true };
+}
+
+function perTeamTxt(count) {
+  const plan = drawPlan(count);
+  if (!plan) return 'marque quem vai jogar abaixo';
+  const sizes = plan.sizes;
+  const groups = {};
+  sizes.forEach(s => groups[s] = (groups[s] || 0) + 1);
+  let txt = Object.entries(groups).sort((a, b) => b[0] - a[0]).map(([s, q]) => `${q} time${q > 1 ? 's' : ''} de ${s}`).join(' + ');
+  if (plan.out) txt += ` · ${plan.out} fica${plan.out > 1 ? 'm' : ''} de fora (últimos a chegar)`;
+  if (plan.short) txt += ' · faltam jogadores para completar os times';
+  return txt;
+}
+
+function renderDraw() {
+  const d = state.lastDraw;
+  if (!d) return '';
+  const R = computeRatings();
+  const teams = d.teams.map(ids => ids.map(player).filter(Boolean));
+  const means = teams.map(t => avg(t.map(p => R[p.id].nota ?? DEFAULT_NOTA)));
+  const diff = Math.max(...means) - Math.min(...means);
+  const maxSize = Math.max(...teams.map(t => t.length));
+  const out = (d.out || []).map(player).filter(Boolean);
+  const attrOf = (p, k) => R[p.id].attrs[k] ?? R[p.id].nota ?? DEFAULT_NOTA;
+  return `
+  <div class="teams">
+    ${teams.map((t, i) => {
+      const c = TEAM_COLORS[i % TEAM_COLORS.length];
+      const sorted = [...t].sort((a, b) => POSITIONS.indexOf(a.position) - POSITIONS.indexOf(b.position));
+      const total = t.reduce((s, p) => s + (R[p.id].nota ?? DEFAULT_NOTA), 0);
+      const lines = { gol: 0, def: 0, mei: 0, ata: 0 };
+      t.forEach(p => { if (p.position) lines[POS_LINE[p.position]]++; });
+      return `
+      <div class="card team" style="border-top-color:${c.hex}">
+        <h3><span style="color:${c.hex}">Time ${c.name}</span><span class="muted small">${t.length} jog.${d.perTeam && t.length < d.perTeam ? ' · incompleto' : ''}</span></h3>
+        <ul>${sorted.map(p => `<li>${avatar(p)}<span style="flex:1">${esc(p.name)}<br>${posTags(p)}</span>${notaBadge(R[p.id].nota)}</li>`).join('')}</ul>
+        <div class="foot">
+          <div>Média <b>${fmt(means[i], 2)}</b> · Soma ${fmt(total, 1)}</div>
+          <div class="team-lines">
+            ${lines.gol ? `<span class="pos gol">GOL ${lines.gol}</span>` : ''}
+            <span class="pos def">DEF ${lines.def}</span><span class="pos mei">MEI ${lines.mei}</span><span class="pos ata">ATA ${lines.ata}</span>
+          </div>
+          <div class="team-attrs">${ATTRS.map(a => `<span title="${a.l}">${a.l.slice(0, 3).toUpperCase()} <b>${fmt(avg(t.map(p => attrOf(p, a.k))))}</b></span>`).join('')}</div>
+        </div>
+      </div>`;
+    }).join('')}
+  </div>
+  ${out.length ? `
+  <div class="card">
+    <h3>⏳ De fora / próximos (${out.length})</h3>
+    <div class="chips">${out.map(p => `<span class="chip">${esc(p.name)}</span>`).join('')}</div>
+    <p class="muted small" style="margin-bottom:0">Entraram por último na lista de presença.</p>
+  </div>` : ''}
+  <div class="card row wrap">
+    <span>Diferença entre médias: <b>${fmt(diff, 2)}</b></span>
+    <div class="spacer"></div>
+    <button class="btn" data-action="draw">🔄 Outra opção</button>
+    <button class="btn" data-action="copy-teams">📋 Copiar p/ WhatsApp</button>
+    <button class="btn" data-action="draw-to-match">📝 Criar racha com esses times</button>
+  </div>`;
+}
+
+views.rachas = () => {
+  const m = match(state.ui.matchId);
+  return m ? matchEditor(m) : matchList();
+};
+
+function matchTotals(m) {
+  const vals = Object.values(m.stats);
+  return {
+    played: vals.filter(playedIn).length,
+    g: vals.reduce((s, r) => s + (r.g || 0), 0),
+    a: vals.reduce((s, r) => s + (r.a || 0), 0),
+  };
+}
+
+function matchList() {
+  const list = sortedMatches();
+  return `
+  <div class="card">
+    <div class="row wrap">
+      <h2 style="margin:0">Rachas <span class="muted">(${list.length})</span></h2>
+      <div class="spacer"></div>
+      <button class="btn primary" data-action="new-match">+ Novo racha</button>
+    </div>
+    <p class="muted small" style="margin-bottom:0">Cada racha fica salvo com data, times, gols e assistências. Dá para criar quantos quiser, inclusive vários no mesmo dia. Também dá para criar direto do Sorteio.</p>
+  </div>
+  <div class="plist">
+    ${list.map(m => {
+      const t = matchTotals(m);
+      const top = Object.entries(m.stats).filter(([, r]) => r.g).sort((a, b) => b[1].g - a[1].g)[0];
+      const topP = top && player(top[0]);
+      return `
+      <div class="prow clickable match-card" data-action="open-match" data-id="${m.id}">
+        <div class="match-date"><b>${m.date.slice(8, 10)}</b><span>${MONTHS[+m.date.slice(5, 7) - 1]}</span></div>
+        <div class="info">
+          <div class="name">${esc(m.title)}</div>
+          <div class="muted small">${t.played} jogaram · ${t.g} gols · ${t.a} assist.${m.teams ? ` · ${m.teams.length} times` : ''}</div>
+          ${topP ? `<div class="small">⚽ ${esc(topP.name)} (${top[1].g})</div>` : ''}
+        </div>
+        <span class="muted">›</span>
+      </div>`;
+    }).join('') || '<div class="empty">Nenhum racha salvo ainda.<br>Toque em “+ Novo racha” ou sorteie os times e use “Criar racha com esses times”.</div>'}
+  </div>`;
+}
+
+function statRow(p, r = {}) {
+  return `
+  <div class="prow" data-name="${esc(normName(p.name))}" data-id="${p.id}">
+    <input type="checkbox" title="Jogou" data-change="played" data-id="${p.id}" ${playedIn(r) ? 'checked' : ''}>
+    ${avatar(p)}
+    <div class="info"><div class="name">${esc(p.name)}</div><div>${posTags(p)}</div></div>
+    <div class="counters">
+    <div class="counter"><span class="lbl">⚽</span>
+      <button class="btn icon" data-action="stat" data-id="${p.id}" data-k="g" data-d="-1">−</button>
+      <span class="n" data-n="g">${r.g || 0}</span>
+      <button class="btn icon" data-action="stat" data-id="${p.id}" data-k="g" data-d="1">+</button>
+    </div>
+    <div class="counter"><span class="lbl">🅰️</span>
+      <button class="btn icon" data-action="stat" data-id="${p.id}" data-k="a" data-d="-1">−</button>
+      <span class="n" data-n="a">${r.a || 0}</span>
+      <button class="btn icon" data-action="stat" data-id="${p.id}" data-k="a" data-d="1">+</button>
+    </div>
+    </div>
+  </div>`;
+}
+
+function matchEditor(m) {
+  const t = matchTotals(m);
+  const inTeams = new Set((m.teams || []).flat());
+  const others = activePlayers()
+    .filter(p => !inTeams.has(p.id))
+    .sort((a, b) => (playedIn(m.stats[b.id]) - playedIn(m.stats[a.id])) || byName(a, b));
+  const teamGoals = ids => ids.reduce((s, id) => s + (m.stats[id]?.g || 0), 0);
+  return `
+  <div class="card">
+    <div class="row" style="margin-bottom:10px">
+      <button class="btn sm" data-action="close-match">← Rachas</button>
+      <div class="spacer"></div>
+      <button class="btn sm danger" data-action="delete-match">🗑️ Excluir</button>
+    </div>
+    <div class="row wrap">
+      <input type="text" value="${esc(m.title)}" data-change="matchTitle" maxlength="50" style="flex:1;min-width:160px;font-weight:700">
+      <input type="date" value="${m.date}" data-change="matchDate">
+    </div>
+    <p class="muted small" id="match-summary">${t.played} jogaram · ${t.g} gols · ${t.a} assist.</p>
+    <p class="muted small" style="margin:0">Use + e − para lançar gols e assistências. Marcar gol/assistência já conta presença. Tudo é salvo automaticamente.</p>
+  </div>
+  <input type="search" class="search" placeholder="Buscar jogador..." data-filter=".match-list .prow">
+  <div class="match-list">
+    ${(m.teams || []).map((ids, i) => {
+      const c = TEAM_COLORS[i % TEAM_COLORS.length];
+      return `
+      <div class="card team" style="border-top-color:${c.hex}">
+        <h3><span style="color:${c.hex}">Time ${c.name}</span><span>⚽ <b data-team-goals="${i}">${teamGoals(ids)}</b></span></h3>
+        <div class="plist">${ids.map(player).filter(Boolean).map(p => statRow(p, m.stats[p.id])).join('')}</div>
+      </div>`;
+    }).join('')}
+    ${m.teams ? `
+      <details class="card" ${others.some(p => playedIn(m.stats[p.id])) ? 'open' : ''}>
+        <summary>Outros jogadores (quem entrou depois)</summary>
+        <div class="plist" style="margin-top:10px">${others.map(p => statRow(p, m.stats[p.id])).join('')}</div>
+      </details>`
+      : `<div class="plist">${others.map(p => statRow(p, m.stats[p.id])).join('')}</div>`}
+  </div>
+  <div class="card row" style="margin-top:14px">
+    <div class="spacer"></div>
+    <button class="btn primary big" data-action="save-match">💾 Salvar racha</button>
+  </div>`;
+}
+
+// rankings por setor: entra quem tem a posição como principal OU secundária
+const SECTOR_RANKINGS = [
+  { emoji: '🛡️', title: 'Melhores defensores', positions: ['Lateral', 'Zagueiro', 'Volante'], attrs: ['defesa'],
+    desc: 'Laterais, zagueiros e volantes, pela nota de Defesa.' },
+  { emoji: '🎯', title: 'Melhores meias', positions: ['Volante', 'Meia'], attrs: ['passe', 'habilidade'],
+    desc: 'Volantes e meias, pela média de Passe e Habilidade.' },
+  { emoji: '⚡', title: 'Melhores atacantes', positions: ['Atacante'], attrs: ['finalizacao', 'velocidade'],
+    desc: 'Atacantes, pela média de Finalização e Velocidade.' },
+];
+const hasPos = (p, list) => list.includes(p.position) || list.includes(p.position2);
+
+/** Lista ranqueada com medalhas e empates (mesmo valor = mesma colocação). Mostra 10 e o resto em "ver todos". */
+function rankList(rows, { value, display = v => v, sub, empty }) {
+  if (!rows.length) return `<div class="empty">${empty}</div>`;
+  let lastVal = null, lastRank = 0;
+  const html = rows.map((e, i) => {
+    const v = value(e);
+    const rank = v === lastVal ? lastRank : i + 1;
+    lastVal = v; lastRank = rank;
+    const medal = ['🥇', '🥈', '🥉'][rank - 1];
+    return `
+    <div class="rank-row clickable" data-action="open-profile" data-id="${e.p.id}" style="cursor:pointer">
+      <span class="pos-n">${medal ? `<span class="medal">${medal}</span>` : rank + 'º'}</span>
+      ${avatar(e.p)}
+      <div style="flex:1;min-width:0"><b>${esc(e.p.name)}</b><div class="muted small">${sub(e)}</div></div>
+      <span class="val">${display(v, e)}</span>
+    </div>`;
+  });
+  return html.slice(0, 10).join('') + (html.length > 10
+    ? `<details><summary>Ver todos (${html.length})</summary>${html.slice(10).join('')}</details>` : '');
+}
+
+views.artilharia = () => {
+  const R = computeRatings();
+  const period = state.ui.period;
+  const dates = [...new Set(state.matches.map(m => m.date))].sort().reverse();
+  const months = [...new Set(dates.map(d => d.slice(0, 7)))];
+  const years = [...new Set(dates.map(d => d.slice(0, 4)))];
+  const tot = computeTotals(period);
+  const entries = Object.entries(tot).map(([pid, t]) => ({ p: player(pid), ...t })).filter(e => e.p);
+
+  // ⭐ melhores notas (média dos votos)
+  const notas = activePlayers().filter(p => R[p.id].nota != null)
+    .map(p => ({ p, nota: R[p.id].nota, n: R[p.id].n }))
+    .sort((a, b) => b.nota - a.nota || b.n - a.n || byName(a.p, b.p));
+
+  const semPos = activePlayers().filter(p => !p.position && !p.position2).length;
+  const sectorCard = cfg => {
+    const rows = activePlayers().filter(p => hasPos(p, cfg.positions))
+      .map(p => {
+        const vals = cfg.attrs.map(k => R[p.id].attrs[k]).filter(v => v != null);
+        return { p, score: vals.length ? avg(vals) : R[p.id].nota, fromAttr: vals.length > 0 };
+      })
+      .filter(e => e.score != null)
+      .sort((a, b) => b.score - a.score || b.fromAttr - a.fromAttr || byName(a.p, b.p));
+    return `
+    <div class="card">
+      <h3>${cfg.emoji} ${cfg.title}</h3>
+      <p class="muted small" style="margin-top:-4px">${cfg.desc} Conta a posição principal e a secundária. Sem esses atributos, vale a nota geral.</p>
+      ${rankList(rows, {
+        value: e => Math.round(e.score * 10) / 10,
+        display: v => notaBadge(v),
+        sub: e => `${posTags(e.p)} ${e.fromAttr ? 'atributos' : 'nota geral'}`,
+        empty: 'Ninguém cadastrado nessas posições.<br>Defina as posições em Jogadores (✏️).',
+      })}
+    </div>`;
+  };
+
+  const statTable = (key, title, emoji) => {
+    const rows = entries.filter(e => e[key] > 0)
+      .sort((a, b) => b[key] - a[key] || (key === 'g' ? b.a - a.a : b.g - a.g) || a.j - b.j || byName(a.p, b.p));
+    return `
+    <div class="card">
+      <h3>${emoji} ${title}</h3>
+      ${rankList(rows, {
+        value: e => e[key],
+        sub: e => `${e.j} jogo(s) · ${fmt(e[key] / Math.max(e.j, 1), 2)} por jogo`,
+        empty: 'Nada lançado neste período.',
+      })}
+    </div>`;
+  };
+
+  return `
+  <div class="card"><h2 style="margin:0">Destaques</h2>
+    ${semPos ? `<p class="muted small" style="margin-bottom:0">${semPos} jogador(es) sem posição ficam fora dos rankings de defensores, meias e atacantes.</p>` : ''}
+  </div>
+  <div class="grid2">
+    <div class="card">
+      <h3>⭐ Melhores notas</h3>
+      ${rankList(notas, {
+        value: e => Math.round(e.nota * 10) / 10,
+        display: v => notaBadge(v),
+        sub: e => `${posTags(e.p)} ${e.n} voto(s)`,
+        empty: 'Ninguém recebeu votos ainda.',
+      })}
+    </div>
+    ${SECTOR_RANKINGS.map(sectorCard).join('')}
+  </div>
+
+  <div class="card">
+    <div class="row wrap">
+      <h3 style="margin:0">Gols e assistências</h3><div class="spacer"></div>
+      <select data-change="period">
+        <option value="all">Geral</option>
+        ${years.map(y => `<option value="${y}" ${period === y ? 'selected' : ''}>Ano ${y}</option>`).join('')}
+        ${months.map(m => `<option value="${m}" ${period === m ? 'selected' : ''}>${fmtMonth(m)}</option>`).join('')}
+        ${sortedMatches().map(m => `<option value="m:${m.id}" ${period === 'm:' + m.id ? 'selected' : ''}>${esc(matchLabel(m))}</option>`).join('')}
+      </select>
+    </div>
+  </div>
+  <div class="grid2">
+    ${statTable('g', 'Artilheiros', '⚽')}
+    ${statTable('a', 'Garçons', '🅰️')}
+  </div>`;
+};
+
+views.perfil = () => {
+  const R = computeRatings();
+  const sorted = [...state.players].sort(byName);
+  if (!state.ui.profile || !player(state.ui.profile)) state.ui.profile = sorted[0]?.id || '';
+  const p = player(state.ui.profile);
+  const select = `<select data-change="profile" style="width:100%">${sorted.map(x => `<option value="${x.id}" ${x.id === state.ui.profile ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
+  if (!p) return `<div class="card">${select}</div><div class="empty">Cadastre jogadores primeiro.</div>`;
+
+  const r = R[p.id];
+  const ranked = state.players.filter(x => R[x.id].nota != null).sort((a, b) => R[b.id].nota - R[a.id].nota);
+  const rankPos = ranked.findIndex(x => x.id === p.id) + 1;
+  const tot = computeTotals('all')[p.id] || { g: 0, a: 0, j: 0 };
+  const allTot = computeTotals('all');
+  const artRank = tot.g ? Object.values(allTot).filter(t => t.g > tot.g).length + 1 : null;
+  const garRank = tot.a ? Object.values(allTot).filter(t => t.a > tot.a).length + 1 : null;
+  const history = sortedMatches().filter(m => playedIn(m.stats[p.id])).slice(0, 10);
+  const hasAttrs = ATTRS.some(a => r.attrs[a.k] != null);
+
+  return `
+  <div class="card">${select}</div>
+  <div class="card">
+    <div class="profile-head">
+      ${avatar(p, 'lg')}
+      <div style="flex:1;min-width:160px">
+        <h2 style="margin-bottom:4px">${esc(p.name)}</h2>
+        <div>${posTags(p)} ${p.active === false ? '<span class="pos none">INATIVO</span>' : ''}</div>
+        <div class="muted small" style="margin-top:6px">${r.n} voto(s)${rankPos ? ` · ${rankPos}º de ${ranked.length} no ranking de notas` : ''}</div>
+      </div>
+      <div style="text-align:center">
+        <div class="big-nota nota ${notaClass(r.nota)}" style="background:none">${fmt(r.nota)}</div>
+        <div class="muted small">nota</div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn sm" data-action="edit-player" data-id="${p.id}">✏️ Editar</button>
+      <button class="btn sm" data-action="go-vote">🗳️ Votar</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><b>${tot.j}</b><span>jogos</span></div>
+      <div class="stat"><b>${tot.g}</b><span>gols${artRank ? ` · ${artRank}º` : ''}</span></div>
+      <div class="stat"><b>${tot.a}</b><span>assistências${garRank ? ` · ${garRank}º` : ''}</span></div>
+      <div class="stat"><b>${fmt(tot.j ? tot.g / tot.j : 0, 2)}</b><span>gols/jogo</span></div>
+      <div class="stat"><b>${tot.g + tot.a}</b><span>participações</span></div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>Atributos</h3>
+      ${hasAttrs ? `${radar(r.attrs)}
+        ${ATTRS.map(a => `<div class="bar"><span>${a.l}</span><div class="track"><div class="fill" style="width:${(r.attrs[a.k] || 0) * 10}%"></div></div><b>${fmt(r.attrs[a.k])}</b></div>`).join('')}
+        <p class="muted small">${r.attrVotes} avaliação(ões) de atributos${ATTRS.some(a => r.attrSrc[a.k] === 'manual') ? ' · alguns valores ajustados manualmente' : ''}</p>`
+        : '<div class="empty">Ainda sem atributos.<br>Vote em “Atributos” na aba Votação ou ajuste em Jogadores (✏️).</div>'}
+    </div>
+    <div class="card">
+      <h3>Últimos rachas</h3>
+      ${history.length ? history.map(m => `
+        <div class="rank-row clickable" data-action="open-match" data-id="${m.id}" style="cursor:pointer"><span style="flex:1">${esc(m.title)}<br><span class="muted small">${fmtDate(m.date)}</span></span>
+          <span>⚽ <b>${m.stats[p.id].g || 0}</b></span><span>🅰️ <b>${m.stats[p.id].a || 0}</b></span></div>`).join('')
+        : '<div class="empty">Nenhum racha registrado.</div>'}
+    </div>
+  </div>`;
+};
+
+function radar(attrs) {
+  const size = 280, c = size / 2, R = 100, n = ATTRS.length;
+  const pt = (i, v) => {
+    const ang = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    return [c + Math.cos(ang) * R * v / 10, c + Math.sin(ang) * R * v / 10];
+  };
+  const rings = [2.5, 5, 7.5, 10].map(v =>
+    `<polygon points="${ATTRS.map((_, i) => pt(i, v).join(',')).join(' ')}" fill="none" stroke="#24492f"/>`).join('');
+  const axes = ATTRS.map((a, i) => {
+    const [x, y] = pt(i, 10), [lx, ly] = pt(i, 12.6);
+    return `<line x1="${c}" y1="${c}" x2="${x}" y2="${y}" stroke="#24492f"/>
+      <text x="${lx}" y="${ly}" fill="#8fb39c" font-size="11" text-anchor="middle" dominant-baseline="middle">${a.l}</text>`;
+  }).join('');
+  const poly = ATTRS.map((a, i) => pt(i, attrs[a.k] || 0).join(',')).join(' ');
+  return `<svg class="radar" viewBox="-40 0 ${size + 80} ${size}">${rings}${axes}
+    <polygon points="${poly}" fill="rgba(52,211,153,.3)" stroke="#34d399" stroke-width="2"/></svg>`;
+}
+
+/* ---------------- sorteio equilibrado ---------------- */
+
+/**
+ * Distribui jogadores em N times minimizando um custo que combina:
+ *  - diferença de nota média entre os times (peso principal)
+ *  - diferença na quantidade de cada posição/setor entre os times
+ *  - diferença na média de cada atributo entre os times
+ * Faz vários recomeços aleatórios + busca local por trocas, e escolhe
+ * aleatoriamente entre as melhores soluções (para "Outra opção" variar).
+ */
+function balanceTeams(players, sizes, opts) {
+  const N = players.length;
+  const nTeams = sizes.length;
+  const maxSize = Math.max(...sizes);
+  const posKeys = POSITIONS.filter(pos => players.some(p => p.position === pos));
+  const lineKeys = ['def', 'mei', 'ata'];
+  // posição secundária conta meio jogador naquele setor
+  const lineWeight = (p, line) => (POS_LINE[p.position] === line ? 1 : 0) + (p.position2 && POS_LINE[p.position2] === line ? 0.5 : 0);
+
+  // Cada jogador vira um vetor de "dimensões" a equilibrar. Cada time guarda a soma
+  // desses vetores; o valor do time numa dimensão é soma/tamanho × escala.
+  // Assim, testar uma troca custa pouco (só atualiza duas somas).
+  const dims = [{ w: 40, varW: 20, scale: 1, get: p => p.nota }]; // 1) nota média
+  if (opts.balPos) {
+    // 2) posições e setores; a escala por maxSize ajusta times incompletos proporcionalmente
+    for (const pos of posKeys) dims.push({ w: pos === 'Goleiro' ? 6 : 1.2, scale: maxSize, get: p => p.position === pos ? 1 : 0 });
+    for (const line of lineKeys) dims.push({ w: 0.8, scale: maxSize, get: p => lineWeight(p, line) });
+  }
+  if (opts.balAttr) {
+    // 3) habilidades (quem não tem voto de atributo usa a nota geral)
+    for (const a of ATTRS) dims.push({ w: 12 / ATTRS.length, scale: 1, get: p => p.attrs[a.k] ?? p.nota });
+  }
+  const D = dims.length;
+  const feat = new Map(players.map(p => [p, dims.map(d => d.get(p))]));
+
+  const cost = sums => {
+    let c = 0;
+    for (let d = 0; d < D; d++) {
+      let mn = Infinity, mx = -Infinity, tot = 0;
+      for (let t = 0; t < nTeams; t++) {
+        const v = sums[t][d] / sizes[t] * dims[d].scale;
+        if (v < mn) mn = v;
+        if (v > mx) mx = v;
+        tot += v;
+      }
+      c += dims[d].w * (mx - mn) ** 2;
+      if (dims[d].varW) {
+        const mu = tot / nTeams;
+        for (let t = 0; t < nTeams; t++) c += dims[d].varW * (sums[t][d] / sizes[t] - mu) ** 2;
+      }
+    }
+    return c;
+  };
+  const addTo = (sum, f, sign) => { for (let d = 0; d < D; d++) sum[d] += sign * f[d]; };
+
+  const solutions = new Map();
+  // vários recomeços, com limite de tempo para não travar no celular
+  const restarts = 80, deadline = performance.now() + 500;
+  for (let r = 0; r < restarts && (r < 10 || performance.now() < deadline); r++) {
+    // ordem com ruído, para gerar pontos de partida diferentes
+    const order = shuffle(players).map(p => ({ p, k: p.nota + (Math.random() - 0.5) * 2 }))
+      .sort((a, b) => b.k - a.k).map(x => x.p);
+    const teams = sizes.map(() => []);
+    const notaSum = sizes.map(() => 0);
+    for (const p of order) {
+      let best = -1;
+      for (let i = 0; i < nTeams; i++) {
+        if (teams[i].length >= sizes[i]) continue;
+        if (best < 0 || notaSum[i] < notaSum[best] || (notaSum[i] === notaSum[best] && Math.random() < .5)) best = i;
+      }
+      teams[best].push(p); notaSum[best] += p.nota;
+    }
+    const sums = teams.map(t => { const s = new Array(D).fill(0); t.forEach(p => addTo(s, feat.get(p), 1)); return s; });
+    // busca local: troca pares entre times enquanto melhorar
+    let cur = cost(sums), improved = true, guard = 0;
+    while (improved && guard++ < 50) {
+      improved = false;
+      for (let a = 0; a < nTeams; a++) for (let b = a + 1; b < nTeams; b++) {
+        for (let i = 0; i < teams[a].length; i++) for (let j = 0; j < teams[b].length; j++) {
+          const fi = feat.get(teams[a][i]), fj = feat.get(teams[b][j]);
+          addTo(sums[a], fi, -1); addTo(sums[a], fj, 1);
+          addTo(sums[b], fj, -1); addTo(sums[b], fi, 1);
+          const c = cost(sums);
+          if (c < cur - 1e-9) {
+            cur = c; improved = true;
+            [teams[a][i], teams[b][j]] = [teams[b][j], teams[a][i]];
+          } else {
+            addTo(sums[a], fj, -1); addTo(sums[a], fi, 1);
+            addTo(sums[b], fi, -1); addTo(sums[b], fj, 1);
+          }
+        }
+      }
+    }
+    const ids = teams.map(t => t.map(p => p.id));
+    const key = ids.map(t => [...t].sort().join(',')).sort().join('|');
+    if (!solutions.has(key)) solutions.set(key, { ids, cost: cur, key });
+  }
+
+  const all = [...solutions.values()].sort((a, b) => a.cost - b.cost);
+  const best = all[0].cost;
+  let pool = all.filter(s => s.cost <= best * 1.25 + 0.05).slice(0, 8);
+  const prevKey = state.lastDraw?.key;
+  if (pool.length > 1) pool = pool.filter(s => s.key !== prevKey);
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+/* ---------------- modal de jogador ---------------- */
+
+let editingPhoto = null;
+let editingAttrs = {};
+
+function openPlayerModal(id) {
+  const p = id ? player(id) : { id: '', name: '', position: '', position2: '', photo: '', active: true };
+  editingPhoto = p.photo || '';
+  editingAttrs = { ...(p.attrsManual || {}) };
+  const R = id ? computeRatings()[id] : null;
+  const posOpts = sel => `<option value="">—</option>` + POSITIONS.map(x => `<option ${x === sel ? 'selected' : ''}>${x}</option>`).join('');
+  const images = window.IMAGES || [];
+  $('#modal').innerHTML = `
+  <div class="box">
+    <h2>${id ? 'Editar jogador' : 'Novo jogador'}</h2>
+    <label class="field"><span>Nome</span><input type="text" id="f-name" value="${esc(p.name)}" maxlength="40"></label>
+    <div class="row">
+      <label class="field" style="flex:1"><span>Posição principal</span><select id="f-pos">${posOpts(p.position)}</select></label>
+      <label class="field" style="flex:1"><span>Posição secundária</span><select id="f-pos2">${posOpts(p.position2)}</select></label>
+    </div>
+    <div class="field"><span>Foto</span>
+      <div class="row" style="margin-bottom:8px">
+        <div id="f-photo-preview">${avatar({ ...p, photo: editingPhoto }, '')}</div>
+        <button class="btn sm" data-action="upload-photo">Enviar foto</button>
+        <button class="btn sm" data-action="clear-photo">Sem foto</button>
+      </div>
+      ${images.length ? `<div class="photo-grid">${images.map(src => `<div class="avatar ${src === editingPhoto ? 'on' : ''}" style="background-image:url('${esc(src)}')" data-action="pick-photo" data-src="${esc(src)}" title="${esc(src)}"></div>`).join('')}</div>` : ''}
+    </div>
+    <div class="field"><span>Habilidades (1 a 10)</span>
+      <p class="muted small" style="margin:0 0 4px">Arraste para ajustar. O valor ajustado aqui vale no lugar da média dos votos. ↺ volta a usar os votos.</p>
+      ${ATTRS.map(a => attrEditRow(a, R)).join('')}
+    </div>
+    <label class="check" style="margin-bottom:14px"><input type="checkbox" id="f-active" ${p.active !== false ? 'checked' : ''}> Ativo (aparece na votação, sorteio e rachas)</label>
+    <div class="row">
+      ${id ? `<button class="btn danger" data-action="delete-player" data-id="${id}">Excluir</button>` : ''}
+      <div class="spacer"></div>
+      <button class="btn" data-action="close-modal">Cancelar</button>
+      <button class="btn primary" data-action="save-player" data-id="${id}">Salvar</button>
+    </div>
+  </div>`;
+  $('#modal').classList.remove('hidden');
+  setTimeout(() => $('#f-name')?.focus(), 50);
+}
+
+function attrEditRow(a, R) {
+  const voted = R ? R.attrsVotes[a.k] : null;
+  const manual = editingAttrs[a.k];
+  const val = manual ?? voted;
+  return `
+  <div class="attr-edit" data-attr-row="${a.k}">
+    <span>${a.l}</span>
+    <input type="range" min="1" max="10" step="0.5" value="${val ?? 5}" data-attr-input="${a.k}" class="${manual != null ? '' : 'unset'}">
+    <b data-attr-val>${fmt(val)}</b>
+    <span class="attr-src muted small" data-attr-src>${manual != null ? 'manual' : voted != null ? 'votos' : '—'}</span>
+    <button class="btn icon" data-action="attr-reset" data-k="${a.k}" data-voted="${voted ?? ''}" title="Voltar para a média dos votos">↺</button>
+  </div>`;
+}
+
+function refreshPhotoPreview() {
+  $('#f-photo-preview').innerHTML = avatar({ name: $('#f-name').value || '?', photo: editingPhoto });
+  $$('.photo-grid .avatar').forEach(el => el.classList.toggle('on', el.dataset.src === editingPhoto));
+}
+
+function closeModal() { $('#modal').classList.add('hidden'); $('#modal').innerHTML = ''; }
+
+function resizeImage(file, max = 320) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, max / Math.max(img.width, img.height));
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * s); cv.height = Math.round(img.height * s);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(img.src);
+      resolve(cv.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+/* ---------------- import / export ---------------- */
+
+function download(name, text, type = 'application/json') {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function parseCSV(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') q = false;
+      else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',' || ch === ';') { row.push(cell); cell = ''; }
+    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (ch !== '\r') cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(c => c.trim()));
+}
+
+function importFormsCSV(text) {
+  const rows = parseCSV(text.replace(/^﻿/, ''));
+  if (rows.length < 2) return toast('CSV vazio');
+  const header = rows[0];
+  // Google Forms: coluna 0 = data/hora, coluna 1 = e-mail (se coletado); o resto são jogadores
+  const firstPlayerCol = /e-?mail/i.test(header[1] || '') ? 2 : 1;
+  const names = header.slice(firstPlayerCol).map(h => h.replace(/\s+/g, ' ').trim());
+  let max = 0;
+  for (const r of rows.slice(1)) for (const v of r.slice(firstPlayerCol)) { const n = parseFloat(v); if (!isNaN(n)) max = Math.max(max, n); }
+  const factor = max <= 5 && confirm('As notas parecem estar de 1 a 5. Converter para 1 a 10 (multiplicar por 2)?') ? 2 : 1;
+
+  const idx = Object.fromEntries(state.players.map(p => [normName(p.name), p.id]));
+  let created = 0, count = 0;
+  const pids = names.map(n => {
+    if (!n) return null;
+    let id = idx[normName(n)];
+    if (!id) { id = uid(); state.players.push({ id, name: n, position: '', position2: '', photo: '', active: true }); idx[normName(n)] = id; created++; }
+    return id;
+  });
+  rows.slice(1).forEach((r, i) => {
+    const voter = 'csv:' + (firstPlayerCol === 2 && r[1] ? r[1].trim().toLowerCase() : `${r[0]}#${i}`);
+    const bucket = state.votes[voter] = state.votes[voter] || {};
+    r.slice(firstPlayerCol).forEach((v, j) => {
+      const n = parseFloat(String(v).replace(',', '.'));
+      if (!pids[j] || isNaN(n)) return;
+      const nota = Math.max(1, Math.min(10, Math.round(n * factor)));
+      bucket[pids[j]] = { ...(bucket[pids[j]] || { attrs: {} }), nota, at: Date.now() };
+      count++;
+    });
+  });
+  save(); render();
+  toast(`${count} notas importadas${created ? `, ${created} jogador(es) novo(s)` : ''}`);
+}
+
+/* ---------------- ações (cliques) ---------------- */
+
+const actions = {
+  tab: el => { state.ui.tab = el.dataset.tab; save(); render(); window.scrollTo(0, 0); },
+  'open-profile': el => { state.ui.profile = el.dataset.id; state.ui.tab = 'perfil'; save(); render(); window.scrollTo(0, 0); },
+  'go-vote': () => { state.ui.tab = 'votacao'; save(); render(); },
+  'new-player': () => openPlayerModal(null),
+  'edit-player': (el, e) => { e.stopPropagation(); openPlayerModal(el.dataset.id); },
+  'close-modal': closeModal,
+  'attr-reset': el => {
+    const k = el.dataset.k;
+    delete editingAttrs[k];
+    const row = el.closest('[data-attr-row]');
+    const voted = el.dataset.voted === '' ? null : +el.dataset.voted;
+    $('[data-attr-input]', row).value = voted ?? 5;
+    $('[data-attr-input]', row).classList.add('unset');
+    $('[data-attr-val]', row).textContent = fmt(voted);
+    $('[data-attr-src]', row).textContent = voted != null ? 'votos' : '—';
+  },
+  'pick-photo': el => { editingPhoto = el.dataset.src; refreshPhotoPreview(); },
+  'clear-photo': () => { editingPhoto = ''; refreshPhotoPreview(); },
+  'upload-photo': () => $('#file-photo').click(),
+  'save-player': el => {
+    const name = $('#f-name').value.replace(/\s+/g, ' ').trim();
+    if (!name) return toast('Digite o nome');
+    const id = el.dataset.id;
+    const dup = state.players.find(p => normName(p.name) === normName(name) && p.id !== id);
+    if (dup) return toast('Já existe um jogador com esse nome');
+    const data = { name, position: $('#f-pos').value, position2: $('#f-pos2').value, photo: editingPhoto, active: $('#f-active').checked, attrsManual: { ...editingAttrs } };
+    if (data.position2 === data.position) data.position2 = '';
+    if (id) Object.assign(player(id), data);
+    else state.players.push({ id: uid(), ...data });
+    save(); closeModal(); render(); toast('Salvo');
+  },
+  'delete-player': el => {
+    const p = player(el.dataset.id);
+    if (!confirm(`Excluir ${p.name}? Votos, gols e assistências dele também serão apagados.\n(Dica: para só tirar das listas, desmarque “Ativo”.)`)) return;
+    state.players = state.players.filter(x => x.id !== p.id);
+    for (const b of Object.values(state.votes)) delete b[p.id];
+    for (const m of state.matches) {
+      delete m.stats[p.id];
+      if (m.teams) m.teams = m.teams.map(t => t.filter(x => x !== p.id));
+    }
+    state.presence = state.presence.filter(x => x !== p.id);
+    if (state.lastDraw) state.lastDraw.teams = state.lastDraw.teams.map(t => t.filter(x => x !== p.id));
+    delete state.votes['p:' + p.id];
+    save(); closeModal(); render();
+  },
+
+  'voter-other': () => {
+    const name = prompt('Nome de quem está votando:');
+    if (!name || !name.trim()) return;
+    const existing = state.players.find(p => normName(p.name) === normName(name));
+    state.ui.voter = existing ? 'p:' + existing.id : 'n:' + name.trim();
+    save(); render();
+  },
+  vote: el => {
+    const voter = state.ui.voter;
+    const { id, attr } = el.dataset;
+    const val = +el.dataset.val;
+    const bucket = state.votes[voter] = state.votes[voter] || {};
+    const v = bucket[id] = bucket[id] || { nota: 0, attrs: {}, at: 0 };
+    const cur = attr ? v.attrs[attr] : v.nota;
+    const next = cur === val ? 0 : val; // clicar de novo desmarca
+    if (attr) { if (next) v.attrs[attr] = next; else delete v.attrs[attr]; }
+    else v.nota = next;
+    v.at = Date.now();
+    if (!v.nota && !Object.keys(v.attrs).length) delete bucket[id];
+    save();
+    // atualização local, sem redesenhar a tela
+    $$('button', el.parentElement).forEach(b => b.classList.toggle('on', +b.dataset.val === next));
+    const cards = $$('.vote-card');
+    const done = cards.filter(c => c.querySelector('.scale:not(.mini) button.on')).length;
+    $('#vote-progress-txt').textContent = `${done}/${cards.length} avaliados`;
+    $('#vote-progress').style.width = `${cards.length ? done / cards.length * 100 : 0}%`;
+  },
+  'clear-my-votes': () => {
+    if (!confirm('Apagar todos os votos de quem está votando agora?')) return;
+    delete state.votes[state.ui.voter];
+    save(); render();
+  },
+
+  'presence-all': () => { state.presence = activePlayers().map(p => p.id); save(); render(); },
+  'presence-none': () => { state.presence = []; save(); render(); },
+  draw: () => {
+    const R = computeRatings();
+    const all = state.presence.filter(id => player(id) && player(id).active !== false);
+    const plan = drawPlan(all.length);
+    if (!plan || plan.sizes.length < 2) return toast('Marque jogadores suficientes para pelo menos 2 times');
+    const playing = all.slice(0, all.length - plan.out);
+    const out = all.slice(all.length - plan.out);
+    const list = playing.map(id => {
+      const p = player(id);
+      return { id, position: p.position, position2: p.position2, nota: R[id].nota ?? DEFAULT_NOTA, attrs: R[id].attrs };
+    });
+    const sol = balanceTeams(list, plan.sizes, { balPos: state.ui.balPos, balAttr: state.ui.balAttr });
+    state.lastDraw = { teams: sol.ids, out, perTeam: state.ui.perTeam || 0, key: sol.key, at: Date.now() };
+    save();
+    $('#draw-result').innerHTML = renderDraw();
+    $('#draw-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
+  'copy-teams': () => {
+    const R = computeRatings();
+    const d = new Date(state.lastDraw.at);
+    let txt = `⚽ *RACHA NTSEC FC* — ${d.toLocaleDateString('pt-BR')}\n`;
+    state.lastDraw.teams.forEach((ids, i) => {
+      const c = TEAM_COLORS[i % TEAM_COLORS.length];
+      const ps = ids.map(player).filter(Boolean).sort((a, b) => POSITIONS.indexOf(a.position) - POSITIONS.indexOf(b.position));
+      txt += `\n${c.emoji} *Time ${c.name}* (média ${fmt(avg(ps.map(p => R[p.id].nota ?? DEFAULT_NOTA)), 1)})\n`;
+      txt += ps.map(p => `• ${p.name}${p.position ? ` (${POS_SHORT[p.position]})` : ''}`).join('\n') + '\n';
+    });
+    const out = (state.lastDraw.out || []).map(player).filter(Boolean);
+    if (out.length) txt += `\n⏳ *De fora / próximos*\n${out.map(p => `• ${p.name}`).join('\n')}\n`;
+    navigator.clipboard.writeText(txt).then(() => toast('Copiado!'), () => { prompt('Copie o texto:', txt); });
+  },
+  'draw-to-match': () => {
+    const stats = {};
+    for (const id of state.lastDraw.teams.flat()) stats[id] = { g: 0, a: 0, played: true };
+    const m = newMatch({ teams: state.lastDraw.teams.map(t => [...t]), stats });
+    state.ui.tab = 'rachas';
+    save(); render(); window.scrollTo(0, 0);
+    toast(`${m.title} criado`);
+  },
+
+  'new-match': () => { newMatch(); save(); render(); window.scrollTo(0, 0); },
+  'open-match': el => { state.ui.matchId = el.dataset.id; state.ui.tab = 'rachas'; save(); render(); window.scrollTo(0, 0); },
+  'close-match': () => { state.ui.matchId = ''; save(); render(); window.scrollTo(0, 0); },
+  'save-match': () => { save(); state.ui.matchId = ''; save(); render(); window.scrollTo(0, 0); toast('Racha salvo'); },
+  'delete-match': () => {
+    const m = match(state.ui.matchId);
+    if (!m || !confirm(`Excluir "${m.title}" (${fmtDate(m.date)})? Os gols e assistências dele saem da artilharia.`)) return;
+    state.matches = state.matches.filter(x => x.id !== m.id);
+    state.ui.matchId = '';
+    if (state.ui.period === 'm:' + m.id) state.ui.period = 'all';
+    save(); render();
+  },
+  stat: el => {
+    const m = match(state.ui.matchId);
+    if (!m) return;
+    const { id, k } = el.dataset;
+    const r = m.stats[id] = m.stats[id] || { g: 0, a: 0, played: false };
+    r[k] = Math.max(0, (r[k] || 0) + +el.dataset.d);
+    if (r[k] > 0) r.played = true;
+    save();
+    const row = el.closest('.prow');
+    $(`[data-n="${k}"]`, row).textContent = r[k];
+    $('input[type=checkbox]', row).checked = playedIn(r);
+    updateMatchSummary();
+  },
+
+  'export-json': () => {
+    const { ui, ...data } = state;
+    download(`racha-ntsec-backup-${today()}.json`, JSON.stringify(data, null, 1));
+  },
+  'import-json': () => $('#file-json').click(),
+  'import-csv': () => $('#file-csv').click(),
+  reset: () => {
+    if (!confirm('Apagar TODOS os dados deste navegador? (Exporte um backup antes!)')) return;
+    const keepSeed = confirm('Recarregar a lista inicial de jogadores e votos do formulário?');
+    state = defaultState();
+    if (keepSeed && window.SEED) applySeed(state, window.SEED);
+    save(); render();
+  },
+};
+
+function updatePresenceInfo() {
+  const order = state.presence.filter(id => player(id));
+  $('#presence-count').textContent = order.length;
+  $('#per-team').textContent = perTeamTxt(order.length);
+  $$('[data-arrival]').forEach(el => {
+    const i = order.indexOf(el.dataset.arrival);
+    el.textContent = i >= 0 ? `${i + 1}º` : '';
+  });
+}
+
+function newMatch(extra = {}) {
+  const date = today();
+  const sameDay = state.matches.filter(m => m.date === date).length;
+  const m = {
+    id: uid(), date, title: `Racha ${fmtDate(date).slice(0, 5)}${sameDay ? ` (${sameDay + 1})` : ''}`,
+    teams: null, stats: {}, createdAt: Date.now(), ...extra,
+  };
+  state.matches.push(m);
+  state.ui.matchId = m.id;
+  return m;
+}
+
+function updateMatchSummary() {
+  const m = match(state.ui.matchId);
+  if (!m) return;
+  const t = matchTotals(m);
+  $('#match-summary').textContent = `${t.played} jogaram · ${t.g} gols · ${t.a} assist.`;
+  (m.teams || []).forEach((ids, i) => {
+    const el = $(`[data-team-goals="${i}"]`);
+    if (el) el.textContent = ids.reduce((s, id) => s + (m.stats[id]?.g || 0), 0);
+  });
+}
+
+/* ---------------- ações (change) ---------------- */
+
+const changes = {
+  voter: el => { state.ui.voter = el.value; save(); render(); },
+  nTeams: el => { state.ui.nTeams = +el.value; save(); updatePresenceInfo(); },
+  perTeam: el => { state.ui.perTeam = +el.value; save(); updatePresenceInfo(); },
+  balPos: el => { state.ui.balPos = el.checked; save(); },
+  balAttr: el => { state.ui.balAttr = el.checked; save(); },
+  presence: el => {
+    const id = el.dataset.id;
+    state.presence = state.presence.filter(x => x !== id);
+    if (el.checked) state.presence.push(id);
+    save();
+    updatePresenceInfo();
+  },
+  matchDate: el => { const m = match(state.ui.matchId); if (m && el.value) { m.date = el.value; save(); } },
+  matchTitle: el => { const m = match(state.ui.matchId); if (m) { m.title = el.value.trim() || `Racha ${fmtDate(m.date)}`; el.value = m.title; save(); } },
+  played: el => {
+    const m = match(state.ui.matchId);
+    if (!m) return;
+    const r = m.stats[el.dataset.id] = m.stats[el.dataset.id] || { g: 0, a: 0, played: false };
+    r.played = el.checked;
+    if (!el.checked && (r.g || r.a)) { el.checked = true; r.played = true; toast('Zere gols/assistências antes'); }
+    if (!playedIn(r)) delete m.stats[el.dataset.id];
+    save(); updateMatchSummary();
+  },
+  period: el => { state.ui.period = el.value; save(); render(); },
+  profile: el => { state.ui.profile = el.value; save(); render(); },
+};
+
+/* ---------------- render / eventos ---------------- */
+
+function render() {
+  const tab = views[state.ui.tab] ? state.ui.tab : 'jogadores';
+  $$('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  $('#view').innerHTML = views[tab]();
+}
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-action]');
+  if (!el) {
+    if (e.target.id === 'modal') closeModal();
+    return;
+  }
+  const fn = actions[el.dataset.action];
+  if (fn) { e.preventDefault(); fn(el, e); }
+});
+
+document.addEventListener('change', e => {
+  const el = e.target.closest('[data-change]');
+  if (el && changes[el.dataset.change]) changes[el.dataset.change](el, e);
+});
+
+// filtro de busca sem redesenhar a tela (e sliders de habilidade no modal)
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (el.dataset.attrInput) {
+    const row = el.closest('[data-attr-row]');
+    editingAttrs[el.dataset.attrInput] = +el.value;
+    el.classList.remove('unset');
+    $('[data-attr-val]', row).textContent = fmt(+el.value);
+    $('[data-attr-src]', row).textContent = 'manual';
+    return;
+  }
+  if (!el.dataset.filter) return;
+  const q = normName(el.value);
+  $$(el.dataset.filter).forEach(row => row.classList.toggle('hidden', !!q && !row.dataset.name.includes(q)));
+});
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+$('#file-json').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (!Array.isArray(data.players)) throw new Error('formato inválido');
+    if (!confirm(`Substituir os dados atuais por este backup (${data.players.length} jogadores)?`)) return;
+    const d = defaultState();
+    state = migrate({ ...d, ...data, ui: { ...d.ui, tab: state.ui.tab } });
+    save(); render(); toast('Backup importado');
+  } catch (err) { alert('Arquivo inválido: ' + err.message); }
+});
+
+$('#file-csv').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (f) importFormsCSV(await f.text());
+});
+
+$('#file-photo').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try { editingPhoto = await resizeImage(f); refreshPhotoPreview(); }
+  catch { toast('Não foi possível ler a imagem'); }
+});
+
+render();

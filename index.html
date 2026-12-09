@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1a12">
+  <title>Racha NTSEC FC</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">⚽ <strong>NTSEC FC</strong> <span>racha</span></div>
+    <nav class="tabs" id="tabs">
+      <button data-action="tab" data-tab="jogadores">Jogadores</button>
+      <button data-action="tab" data-tab="votacao">Votação</button>
+      <button data-action="tab" data-tab="sorteio">Sorteio</button>
+      <button data-action="tab" data-tab="rachas">Rachas</button>
+      <button data-action="tab" data-tab="artilharia">Destaques</button>
+      <button data-action="tab" data-tab="perfil">Perfil</button>
+    </nav>
+  </header>
+
+  <main id="view"></main>
+
+  <div id="modal" class="modal hidden"></div>
+  <div id="toast" class="toast hidden"></div>
+
+  <input type="file" id="file-json" accept=".json,application/json" hidden>
+  <input type="file" id="file-csv" accept=".csv,text/csv" hidden>
+  <input type="file" id="file-photo" accept="image/*" hidden>
+
+  <script src="js/seed.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
