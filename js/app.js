@@ -45,7 +45,7 @@ const TEAM_COLORS = [
   { name: 'Laranja', hex: '#f97316', emoji: '🟠' },
 ];
 
-const DEFAULT_NOTA = 5; // usado no sorteio para quem ainda não tem votos
+const DEFAULT_NOTA = 5; // usado no sorteio para quem ainda não tem nota
 
 /* ---------------- utilidades ---------------- */
 
@@ -153,13 +153,7 @@ const byName = (a, b) => a.name.localeCompare(b.name, 'pt-BR');
 function computeRatings() {
   const acc = {};
   for (const p of state.players) acc[p.id] = { notas: [], attrs: Object.fromEntries(ATTRS.map(a => [a.k, []])) };
-  for (const bucket of Object.values(state.votes)) {
-    for (const [pid, v] of Object.entries(bucket)) {
-      if (!acc[pid]) continue;
-      if (v.nota) acc[pid].notas.push(v.nota);
-      for (const a of ATTRS) if (v.attrs && v.attrs[a.k]) acc[pid].attrs[a.k].push(v.attrs[a.k]);
-    }
-  }
+  // As notas são definidas na mão (Jogadores → ✏️). Votos de versões antigas ficam guardados, mas não contam.
   const out = {};
   for (const [pid, r] of Object.entries(acc)) {
     const attrs = {}, attrsVotes = {}, attrSrc = {};
@@ -247,7 +241,7 @@ views.jogadores = () => {
         ${avatar(p)}
         <div class="info">
           <div class="name">${esc(p.name)}</div>
-          <div>${posTags(p)} <span class="muted small">${R[p.id].notaSrc === 'manual' ? 'nota definida' : `${R[p.id].n} voto(s)`}</span></div>
+          <div>${posTags(p)}${R[p.id].nota == null ? ' <span class="muted small">sem nota</span>' : ''}</div>
         </div>
         ${notaBadge(R[p.id].nota)}
         <button class="btn icon" data-action="edit-player" data-id="${p.id}" title="Editar">✏️</button>
@@ -260,67 +254,11 @@ views.jogadores = () => {
     <div class="row wrap">
       <button class="btn" data-action="export-json">⬇️ Exportar backup</button>
       <button class="btn" data-action="import-json">⬆️ Importar backup</button>
-      <button class="btn" data-action="import-csv">📄 Importar votos (CSV Google Forms)</button>
+      <button class="btn danger" data-action="reset-notes">Zerar notas</button>
       <button class="btn danger" data-action="reset">Apagar tudo</button>
     </div>
   </div>`;
 };
-
-views.votacao = () => {
-  const voter = state.ui.voter;
-  const voterPlayer = voter.startsWith('p:') ? player(voter.slice(2)) : null;
-  const options = [...state.players].sort(byName)
-    .map(p => `<option value="p:${p.id}" ${voter === 'p:' + p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
-
-  let body = '<div class="empty">Escolha quem está votando para começar.</div>';
-  if (voter) {
-    const mine = state.votes[voter] || {};
-    const targets = activePlayers().filter(p => !voterPlayer || p.id !== voterPlayer.id).sort(byName);
-    const done = targets.filter(p => mine[p.id]?.nota).length;
-    body = `
-      <div class="card">
-        <div class="row"><b id="vote-progress-txt">${done}/${targets.length} avaliados</b><div class="spacer"></div>
-          <button class="btn sm danger" data-action="clear-my-votes">Limpar meus votos</button></div>
-        <div class="progress"><div id="vote-progress" style="width:${targets.length ? done / targets.length * 100 : 0}%"></div></div>
-        <p class="muted small" style="margin-bottom:0">Dê a nota geral de 1 a 10. Se quiser, abra “Atributos” para avaliar cada habilidade (opcional). Salva automaticamente.</p>
-      </div>
-      <input type="search" class="search" placeholder="Buscar jogador..." data-filter=".vote-list .vote-card">
-      <div class="vote-list">
-        ${targets.map(p => voteCard(p, mine[p.id])).join('')}
-      </div>`;
-  }
-
-  return `
-  <div class="card">
-    <h2>Votação</h2>
-    <div class="row wrap">
-      <select data-change="voter" style="flex:1">
-        <option value="">— Quem está votando? —</option>
-        ${options}
-        ${voter.startsWith('n:') ? `<option value="${esc(voter)}" selected>${esc(voter.slice(2))}</option>` : ''}
-      </select>
-      <button class="btn" data-action="voter-other">Outra pessoa</button>
-    </div>
-    <p class="muted small" style="margin-bottom:0">A nota final de cada jogador é a média de todos os votos. Ninguém vota em si mesmo.</p>
-  </div>
-  ${body}`;
-};
-
-function voteCard(p, v) {
-  const nota = v?.nota || 0;
-  const attrs = v?.attrs || {};
-  const scale = (attr, val, mini) => `<div class="scale ${mini ? 'mini' : ''}">${Array.from({ length: 10 }, (_, i) => i + 1)
-    .map(n => `<button class="${n === val ? 'on' : ''}" data-action="vote" data-id="${p.id}" data-attr="${attr}" data-val="${n}">${n}</button>`).join('')}</div>`;
-  return `
-  <div class="card vote-card" data-name="${esc(normName(p.name))}">
-    <div class="row">${avatar(p)}<div class="info"><b>${esc(p.name)}</b><div>${posTags(p)}</div></div></div>
-    ${scale('', nota, false)}
-    <details>
-      <summary>Atributos (opcional)</summary>
-      ${ATTRS.map(a => `<div class="attr-vote"><span class="lbl">${a.l}</span>${scale(a.k, attrs[a.k] || 0, true)}</div>`).join('')}
-    </details>
-  </div>`;
-}
 
 views.sorteio = () => {
   const R = computeRatings();
@@ -858,7 +796,7 @@ views.artilharia = () => {
   const tot = computeTotals(period);
   const entries = Object.entries(tot).map(([pid, t]) => ({ p: player(pid), ...t })).filter(e => e.p);
 
-  // ⭐ melhores notas (média dos votos)
+  // ⭐ melhores notas (definidas em Jogadores → ✏️)
   const notas = activePlayers().filter(p => R[p.id].nota != null)
     .map(p => ({ p, nota: R[p.id].nota, n: R[p.id].n }))
     .sort((a, b) => b.nota - a.nota || b.n - a.n || byName(a.p, b.p));
@@ -909,8 +847,8 @@ views.artilharia = () => {
       ${rankList(notas, {
         value: e => Math.round(e.nota * 10) / 10,
         display: v => notaBadge(v),
-        sub: e => `${posTags(e.p)} ${e.n} voto(s)`,
-        empty: 'Ninguém recebeu votos ainda.',
+        sub: e => posTags(e.p),
+        empty: 'Ninguém tem nota ainda.<br>Defina a nota em Jogadores (✏️).',
       })}
     </div>
     ${SECTOR_RANKINGS.map(sectorCard).join('')}
@@ -1031,7 +969,7 @@ views.perfil = () => {
     <button class="link-btn" data-action="edit-player" data-id="${p.id}">Editar</button>
   </div>
   <h1 class="page-title">${esc(p.name)}</h1>
-  <div class="muted small" style="margin:-6px 0 4px">${[p.position, p.position2].filter(Boolean).join(' · ') || 'Sem posição'}${rankPos ? ` · ${rankPos}º no ranking de notas` : ''} · ${r.n} voto(s)${p.active === false ? ' · inativo' : ''}</div>
+  <div class="muted small" style="margin:-6px 0 4px">${[p.position, p.position2].filter(Boolean).join(' · ') || 'Sem posição'}${rankPos ? ` · ${rankPos}º no ranking de notas` : ''}${r.nota == null ? ' · sem nota' : ''}${p.active === false ? ' · inativo' : ''}</div>
 
   <div class="card-stage">${playerCard(p, R)}</div>
   <div style="text-align:center;margin-bottom:22px">
@@ -1064,8 +1002,8 @@ views.perfil = () => {
       <h3>Atributos</h3>
       ${hasAttrs ? `${radar(r.attrs)}
         ${ATTRS.map(a => `<div class="bar"><span>${a.l}</span><div class="track"><div class="fill" style="width:${(r.attrs[a.k] || 0) * 10}%"></div></div><b>${fmt(r.attrs[a.k])}</b></div>`).join('')}
-        <p class="muted small">${r.attrVotes} avaliação(ões) de atributos${ATTRS.some(a => r.attrSrc[a.k] === 'manual') ? ' · alguns valores ajustados manualmente' : ''}</p>`
-        : '<div class="empty">Ainda sem atributos.<br>Vote em “Atributos” na aba Votação ou ajuste em Jogadores (✏️).</div>'}
+        `
+        : '<div class="empty">Ainda sem habilidades.<br>Defina a nota e distribua os pontos em Jogadores (✏️).</div>'}
     </div>
     <div class="card">
       <h3>Últimos rachas</h3>
@@ -1245,7 +1183,7 @@ function balanceTeams(players, sizes, opts) {
     for (const line of lineKeys) dims.push({ w: 0.8, scale: maxSize, get: p => lineWeight(p, line) });
   }
   if (opts.balAttr) {
-    // 3) habilidades (quem não tem voto de atributo usa a nota geral)
+    // 3) habilidades (quem não tem a habilidade definida usa a nota geral)
     for (const a of ATTRS) dims.push({ w: 12 / ATTRS.length, scale: 1, get: p => p.attrs[a.k] ?? p.nota });
   }
   const D = dims.length;
@@ -1326,8 +1264,8 @@ function balanceTeams(players, sizes, opts) {
 
 let editingPhoto = null;
 let editingAttrs = {};
-let editingNota = null;   // nota geral definida na mão (null = usa a média dos votos)
-let editingR = null;      // médias dos votos do jogador, para referência no modal
+let editingNota = null;   // nota geral definida na mão (null = sem nota)
+let editingR = null;      // valores calculados do jogador, para referência no modal
 
 function openPlayerModal(id) {
   const p = id ? player(id) : { id: '', name: '', position: '', position2: '', photo: '', active: true };
@@ -1360,7 +1298,7 @@ function openPlayerModal(id) {
         <input type="range" min="1" max="10" step="0.5" value="${editingNota ?? R?.notaVotes ?? 5}" data-nota-input class="${editingNota != null ? '' : 'unset'}">
         <b id="nota-val">${fmt(editingNota ?? R?.notaVotes)}</b>
         <span class="attr-src muted small" id="nota-src">${editingNota != null ? 'definida' : R?.notaVotes != null ? 'votos' : '—'}</span>
-        <button class="btn icon" data-action="nota-reset" title="Voltar para a média dos votos">↺</button>
+        <button class="btn icon" data-action="nota-reset" title="Tirar a nota (fica sem nota)">↺</button>
       </div>
       <p class="muted small free-hint" style="margin:2px 0 6px">Mexa na nota geral para definir a nota do jogador. Ela vira os pontos que você distribui entre as ${ATTRS.length} habilidades (nota × ${ATTRS.length}).</p>
       <div class="budget">
@@ -1372,7 +1310,7 @@ function openPlayerModal(id) {
       </div>
       ${ATTRS.map(a => attrEditRow(a, R)).join('')}
     </div>
-    <label class="check" style="margin-bottom:14px"><input type="checkbox" id="f-active" ${p.active !== false ? 'checked' : ''}> Ativo (aparece na votação, sorteio e rachas)</label>
+    <label class="check" style="margin-bottom:14px"><input type="checkbox" id="f-active" ${p.active !== false ? 'checked' : ''}> Ativo (aparece no sorteio e nos rachas)</label>
     <div class="row">
       ${id ? `<button class="btn danger" data-action="delete-player" data-id="${id}">Excluir</button>` : ''}
       <div class="spacer"></div>
@@ -1449,7 +1387,7 @@ function attrEditRow(a, R) {
     <input type="range" min="1" max="10" step="0.5" value="${val ?? 5}" data-attr-input="${a.k}" class="${manual != null ? '' : 'unset'}">
     <b data-attr-val>${fmt(val)}</b>
     <span class="attr-src muted small" data-attr-src>${manual != null ? 'manual' : voted != null ? 'votos' : '—'}</span>
-    <button class="btn icon" data-action="attr-reset" data-k="${a.k}" data-voted="${voted ?? ''}" title="Voltar para a média dos votos">↺</button>
+    <button class="btn icon" data-action="attr-reset" data-k="${a.k}" data-voted="${voted ?? ''}" title="Limpar esta habilidade">↺</button>
   </div>`;
 }
 
@@ -1486,57 +1424,6 @@ function download(name, text, type = 'application/json') {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-function parseCSV(text) {
-  const rows = []; let row = [], cell = '', q = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (q) {
-      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
-      else if (ch === '"') q = false;
-      else cell += ch;
-    } else if (ch === '"') q = true;
-    else if (ch === ',' || ch === ';') { row.push(cell); cell = ''; }
-    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
-    else if (ch !== '\r') cell += ch;
-  }
-  if (cell || row.length) { row.push(cell); rows.push(row); }
-  return rows.filter(r => r.some(c => c.trim()));
-}
-
-function importFormsCSV(text) {
-  const rows = parseCSV(text.replace(/^﻿/, ''));
-  if (rows.length < 2) return toast('CSV vazio');
-  const header = rows[0];
-  // Google Forms: coluna 0 = data/hora, coluna 1 = e-mail (se coletado); o resto são jogadores
-  const firstPlayerCol = /e-?mail/i.test(header[1] || '') ? 2 : 1;
-  const names = header.slice(firstPlayerCol).map(h => h.replace(/\s+/g, ' ').trim());
-  let max = 0;
-  for (const r of rows.slice(1)) for (const v of r.slice(firstPlayerCol)) { const n = parseFloat(v); if (!isNaN(n)) max = Math.max(max, n); }
-  const factor = max <= 5 && confirm('As notas parecem estar de 1 a 5. Converter para 1 a 10 (multiplicar por 2)?') ? 2 : 1;
-
-  const idx = Object.fromEntries(state.players.map(p => [normName(p.name), p.id]));
-  let created = 0, count = 0;
-  const pids = names.map(n => {
-    if (!n) return null;
-    let id = idx[normName(n)];
-    if (!id) { id = uid(); state.players.push({ id, name: n, position: '', position2: '', photo: '', active: true }); idx[normName(n)] = id; created++; }
-    return id;
-  });
-  rows.slice(1).forEach((r, i) => {
-    const voter = 'csv:' + (firstPlayerCol === 2 && r[1] ? r[1].trim().toLowerCase() : `${r[0]}#${i}`);
-    const bucket = state.votes[voter] = state.votes[voter] || {};
-    r.slice(firstPlayerCol).forEach((v, j) => {
-      const n = parseFloat(String(v).replace(',', '.'));
-      if (!pids[j] || isNaN(n)) return;
-      const nota = Math.max(1, Math.min(10, Math.round(n * factor)));
-      bucket[pids[j]] = { ...(bucket[pids[j]] || { attrs: {} }), nota, at: Date.now() };
-      count++;
-    });
-  });
-  save(); render();
-  toast(`${count} notas importadas${created ? `, ${created} jogador(es) novo(s)` : ''}`);
-}
-
 /* ---------------- ações (cliques) ---------------- */
 
 const actions = {
@@ -1570,7 +1457,6 @@ const actions = {
   },
   tab: el => { state.ui.tab = el.dataset.tab; save(); render(); window.scrollTo(0, 0); },
   'open-profile': el => { state.ui.profile = el.dataset.id; state.ui.tab = 'perfil'; save(); render(); window.scrollTo(0, 0); },
-  'go-vote': () => { state.ui.tab = 'votacao'; save(); render(); },
   'new-player': () => openPlayerModal(null),
   'edit-player': (el, e) => { e.stopPropagation(); openPlayerModal(el.dataset.id); },
   'close-modal': closeModal,
@@ -1621,7 +1507,7 @@ const actions = {
   },
   'delete-player': el => {
     const p = player(el.dataset.id);
-    if (!confirm(`Excluir ${p.name}? Votos, gols e assistências dele também serão apagados.\n(Dica: para só tirar das listas, desmarque “Ativo”.)`)) return;
+    if (!confirm(`Excluir ${p.name}? Nota, gols e assistências dele também serão apagados.\n(Dica: para só tirar das listas, desmarque “Ativo”.)`)) return;
     state.players = state.players.filter(x => x.id !== p.id);
     for (const b of Object.values(state.votes)) delete b[p.id];
     for (const m of state.matches) {
@@ -1633,39 +1519,6 @@ const actions = {
     if (state.lastDraw) state.lastDraw.teams = state.lastDraw.teams.map(t => t.filter(x => x !== p.id));
     delete state.votes['p:' + p.id];
     save(); closeModal(); render();
-  },
-
-  'voter-other': () => {
-    const name = prompt('Nome de quem está votando:');
-    if (!name || !name.trim()) return;
-    const existing = state.players.find(p => normName(p.name) === normName(name));
-    state.ui.voter = existing ? 'p:' + existing.id : 'n:' + name.trim();
-    save(); render();
-  },
-  vote: el => {
-    const voter = state.ui.voter;
-    const { id, attr } = el.dataset;
-    const val = +el.dataset.val;
-    const bucket = state.votes[voter] = state.votes[voter] || {};
-    const v = bucket[id] = bucket[id] || { nota: 0, attrs: {}, at: 0 };
-    const cur = attr ? v.attrs[attr] : v.nota;
-    const next = cur === val ? 0 : val; // clicar de novo desmarca
-    if (attr) { if (next) v.attrs[attr] = next; else delete v.attrs[attr]; }
-    else v.nota = next;
-    v.at = Date.now();
-    if (!v.nota && !Object.keys(v.attrs).length) delete bucket[id];
-    save();
-    // atualização local, sem redesenhar a tela
-    $$('button', el.parentElement).forEach(b => b.classList.toggle('on', +b.dataset.val === next));
-    const cards = $$('.vote-card');
-    const done = cards.filter(c => c.querySelector('.scale:not(.mini) button.on')).length;
-    $('#vote-progress-txt').textContent = `${done}/${cards.length} avaliados`;
-    $('#vote-progress').style.width = `${cards.length ? done / cards.length * 100 : 0}%`;
-  },
-  'clear-my-votes': () => {
-    if (!confirm('Apagar todos os votos de quem está votando agora?')) return;
-    delete state.votes[state.ui.voter];
-    save(); render();
   },
 
   'import-list': () => { const prev = $('#modal .box') && importDraft ? importDraft.text : ''; openImportModal(); if (prev) $('#imp-text').value = prev; },
@@ -1775,10 +1628,16 @@ const actions = {
     download(`racha-${group.id}-backup-${today()}.json`, JSON.stringify(data, null, 1));
   },
   'import-json': () => $('#file-json').click(),
-  'import-csv': () => $('#file-csv').click(),
+  'reset-notes': () => {
+    const nManual = state.players.filter(p => p.notaManual != null || Object.keys(p.attrsManual || {}).length).length;
+    if (!confirm(`Zerar as notas de todos os jogadores de "${group.name}"?\n\nApaga a nota e as habilidades de ${nManual} jogador(es). Jogadores, fotos, posições, rachas, gols e assistências continuam.`)) return;
+    state.votes = {};
+    for (const p of state.players) { delete p.notaManual; delete p.attrsManual; }
+    save(); render(); toast('Notas zeradas');
+  },
   reset: () => {
     if (!confirm('Apagar TODOS os dados deste navegador? (Exporte um backup antes!)')) return;
-    const keepSeed = group.seed && confirm('Recarregar a lista inicial de jogadores e votos do formulário?');
+    const keepSeed = group.seed && confirm('Recarregar a lista inicial de jogadores?');
     state = defaultState();
     if (keepSeed && window.SEED) applySeed(state, window.SEED);
     save(); render();
@@ -1822,7 +1681,6 @@ function updateMatchSummary() {
 /* ---------------- ações (change) ---------------- */
 
 const changes = {
-  voter: el => { state.ui.voter = el.value; save(); render(); },
   nTeams: el => { state.ui.nTeams = +el.value; save(); updatePresenceInfo(); },
   perTeam: el => { state.ui.perTeam = +el.value; save(); updatePresenceInfo(); },
   balPos: el => { state.ui.balPos = el.checked; save(); },
@@ -1866,7 +1724,7 @@ function groupSummary(g) {
 function homeView() {
   return `
   <h1 class="page-title" style="margin-top:6px">Escolha o racha</h1>
-  <p class="muted" style="margin-top:-4px">Cada racha tem os próprios jogadores, votos, sorteios e jogos.</p>
+  <p class="muted" style="margin-top:-4px">Cada racha tem os próprios jogadores, notas, sorteios e jogos.</p>
   <div class="group-list">
     ${groups.map(g => {
       const sm = groupSummary(g);
@@ -1970,11 +1828,6 @@ $('#file-json').addEventListener('change', async e => {
     state = migrate({ ...d, ...data, ui: { ...d.ui, tab: state.ui.tab } });
     save(); render(); toast('Backup importado');
   } catch (err) { alert('Arquivo inválido: ' + err.message); }
-});
-
-$('#file-csv').addEventListener('change', async e => {
-  const f = e.target.files[0]; e.target.value = '';
-  if (f) importFormsCSV(await f.text());
 });
 
 $('#file-photo').addEventListener('change', async e => {

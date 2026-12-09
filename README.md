@@ -1,6 +1,6 @@
 # ⚽ Racha NTSEC FC
 
-App web para organizar o racha: notas, votação, sorteio de times equilibrados, registro dos rachas (gols e assistências) e perfil dos jogadores.
+App web para organizar o racha: notas definidas pelo organizador, sorteio de times equilibrados, registro dos rachas (gols e assistências) e perfil dos jogadores.
 
 ## Como usar
 
@@ -9,12 +9,11 @@ Não precisa instalar nada. Os dados ficam salvos no navegador (localStorage).
 
 ## Vários rachas
 
-A primeira tela é **Escolha o racha**. Cada racha (grupo) tem os próprios jogadores, votos, sorteios, jogos e rankings, e eles não se misturam. Use “Criar novo racha” para começar outro grupo do zero, e ✏️/🗑️ para renomear ou excluir. Dentro de um racha, “⇄ trocar racha” volta para essa tela. O endereço com `#g=…` abre direto num racha (ex.: `…/Racha-Ntsec/#g=ntsec`). O NTSEC FC mantém todos os dados que já existiam.
+A primeira tela é **Escolha o racha**. Cada racha (grupo) tem os próprios jogadores, notas, sorteios, jogos e rankings, e eles não se misturam. Use “Criar novo racha” para começar outro grupo do zero, e ✏️/🗑️ para renomear ou excluir. Dentro de um racha, “⇄ trocar racha” volta para essa tela. O endereço com `#g=…` abre direto num racha (ex.: `…/Racha-Ntsec/#g=ntsec`). O NTSEC FC mantém todos os dados que já existiam.
 
 ## Abas
 
 - **Jogadores**: cadastro com nome, foto, posição principal e secundária (Goleiro, Lateral, Zagueiro, Volante, Meia, Atacante), ranking por nota e backup. No ✏️ dá para **definir a nota geral** de 1 a 10, e ela vira os pontos para distribuir entre as 8 habilidades (nota × 8; nota 7 = 56 pontos). A média das habilidades é sempre a nota. Mudar a nota escala as habilidades proporcionalmente. Para subir uma habilidade, é preciso tirar ponto de outra, e “Distribuir o que sobra” e “Igualar tudo” ajudam. Sem nota definida, a nota vem da média dos votos, e cada habilidade pode ser ajustada livremente (↺ volta aos votos).
-- **Votação**: quem vota escolhe o próprio nome e dá nota de 1 a 10 para cada jogador (não vota em si mesmo). Também pode avaliar os atributos (Força, Velocidade, Habilidade, Defesa, Passe, Finalização, Resistência, Garra), mas isso é opcional. A nota final é a média dos votos.
 - **Lista do WhatsApp** (no Sorteio, botão “📋 Colar lista do WhatsApp”): cole a mensagem do grupo como ela vem:
   ```
   Racha NTsec
@@ -43,6 +42,6 @@ A primeira tela é **Escolha o racha**. Cada racha (grupo) tem os próprios joga
 
 ## Dados
 
-- A primeira carga usa os votos do formulário (`Notebook/respostas.csv`), com a escala de 1–5 convertida para 1–10.
-- Para receber votos de várias pessoas em celulares diferentes, uma opção é usar um Google Forms com escala de 1 a 10 e importar o CSV em *Jogadores → Importar votos (CSV Google Forms)*.
+- A primeira carga do NTSEC FC traz os jogadores e as fotos, **sem notas**. As notas são definidas no ✏️ de cada jogador.
+- *Zerar notas* (em Jogadores → Dados) apaga as notas e as habilidades de todos os jogadores do racha aberto. Jogadores, rachas, gols e assistências continuam.
 - *Exportar/Importar backup* serve para passar os dados para outro aparelho.
