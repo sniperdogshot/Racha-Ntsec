@@ -316,3 +316,23 @@ textarea:focus { border-color: var(--accent); }
 .skills-box.budget-on [data-attr-row] [data-action=attr-reset] { visibility: hidden; }
 #pts-left.ok { color: var(--accent); font-weight: 700; }
 #pts-left.warn { color: var(--gold); font-weight: 700; }
+
+/* Página inicial: escolher o racha */
+.brand { display: flex; align-items: center; gap: 10px; }
+.home-btn { background: none; border: 0; padding: 0; font-size: 1.1rem; cursor: pointer; }
+.switch-btn { background: none; border: 0; color: var(--accent); font-size: .85rem; cursor: pointer; padding: 4px 0; }
+body.home .tabs, body.home .switch-btn { display: none; }
+.group-list { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.group-card {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; cursor: pointer;
+}
+.group-card:hover { border-color: var(--accent); }
+.group-card .info { flex: 1; min-width: 0; }
+.group-name { font-size: 1.15rem; font-weight: 800; }
+.group-badge {
+  width: 48px; height: 48px; border-radius: 14px; flex: 0 0 auto; display: grid; place-items: center;
+  background: var(--accent); color: #000; font-weight: 900; font-size: 1.1rem;
+}
+.group-card.new { border-style: dashed; }
+.group-card.new .group-badge { background: var(--card2); color: var(--accent); font-size: 1.6rem; }

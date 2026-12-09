@@ -4,7 +4,22 @@
    Racha NTSEC FC — app em JS puro, dados no localStorage
    ========================================================= */
 
-const STORAGE_KEY = 'racha-ntsec-v1';
+/* Cada racha (grupo) tem seus próprios dados no navegador.
+   O NTSEC FC continua usando a chave antiga, então nada do que já existe se perde. */
+const GROUPS_KEY = 'racha-groups';
+const groupKey = id => id === 'ntsec' ? 'racha-ntsec-v1' : `racha-g-${id}`;
+function loadGroups() {
+  try {
+    const g = JSON.parse(localStorage.getItem(GROUPS_KEY));
+    if (Array.isArray(g) && g.length) return g;
+  } catch { /* lista vazia ou corrompida: recria abaixo */ }
+  const g = [{ id: 'ntsec', name: 'NTSEC FC', badge: 'NTSEC FC', seed: true, createdAt: Date.now() }];
+  localStorage.setItem(GROUPS_KEY, JSON.stringify(g));
+  return g;
+}
+const saveGroups = () => localStorage.setItem(GROUPS_KEY, JSON.stringify(groups));
+let groups = loadGroups();
+let group = null;   // racha aberto (null = página inicial)
 
 const POSITIONS = ['Goleiro', 'Lateral', 'Zagueiro', 'Volante', 'Meia', 'Atacante'];
 const POS_SHORT = { Goleiro: 'GOL', Lateral: 'LAT', Zagueiro: 'ZAG', Volante: 'VOL', Meia: 'MEI', Atacante: 'ATA' };
@@ -91,7 +106,7 @@ function applySeed(s, seed) {
 
 function load() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(groupKey(group.id));
     if (raw) {
       const s = JSON.parse(raw);
       const d = defaultState();
@@ -99,7 +114,8 @@ function load() {
     }
   } catch (e) { console.error(e); }
   const s = defaultState();
-  if (window.SEED) applySeed(s, window.SEED);
+  // só o NTSEC FC começa com os jogadores e votos do formulário; rachas novos começam vazios
+  if (group.seed && window.SEED) applySeed(s, window.SEED);
   return s;
 }
 
@@ -116,10 +132,11 @@ function migrate(s) {
   return s;
 }
 
-let state = load();
+let state = null;
 
 function save() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+  if (!group || !state) return;
+  try { localStorage.setItem(groupKey(group.id), JSON.stringify(state)); }
   catch (e) { alert('Não foi possível salvar (armazenamento cheio?). Exporte um backup.'); }
 }
 
@@ -964,7 +981,7 @@ function playerCard(p, R) {
         <div class="ovr">${d.ovr ?? '--'}</div>
         <div class="side-pos">${d.pos}</div>
         <div class="side-flag">${FLAG_SVG}</div>
-        <div class="side-brand">NTSEC FC</div>
+        <div class="side-brand">${esc(group.badge || group.name)}</div>
       </div>
       <div class="pcard-main">
         <div class="pcard-photo" ${p.photo ? `style="background-image:url('${esc(p.photo)}')"` : ''}>${p.photo ? '' : `<span>${esc(initials)}</span>`}</div>
@@ -1137,7 +1154,7 @@ async function renderCardCanvas(p, R, withPhoto = true) {
   ctx.font = '600 24px system-ui, sans-serif'; ctx.fillStyle = '#ddd'; ctx.fillText(d.pos, ix + sideW / 2, iy + 162);
   drawFlag(ctx, ix + sideW / 2 - 22, iy + 182, 44, 30);
   ctx.save(); ctx.translate(ix + sideW / 2 + 12, iy + ih * .66); ctx.rotate(-Math.PI / 2);
-  ctx.font = '800 34px system-ui, sans-serif'; ctx.fillStyle = '#e5e5e5'; ctx.fillText('NTSEC FC', 0, 0); ctx.restore();
+  ctx.font = '800 34px system-ui, sans-serif'; ctx.fillStyle = '#e5e5e5'; ctx.fillText(group.badge || group.name, 0, 0); ctx.restore();
   // nome e atributos
   const mx = photoX + photoW / 2;
   ctx.fillStyle = T.text; ctx.font = '800 38px system-ui, sans-serif';
@@ -1156,7 +1173,7 @@ async function renderCardCanvas(p, R, withPhoto = true) {
   ctx.restore();
   // rodapé
   ctx.fillStyle = '#c6f432'; ctx.font = '700 26px system-ui, sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText('⚽ Racha NTSEC FC', W / 2, H - 50);
+  ctx.fillText(`⚽ Racha ${group.name}`, W / 2, H - 50);
   return cv;
 }
 
@@ -1360,7 +1377,7 @@ function openPlayerModal(id) {
       ${id ? `<button class="btn danger" data-action="delete-player" data-id="${id}">Excluir</button>` : ''}
       <div class="spacer"></div>
       <button class="btn" data-action="close-modal">Cancelar</button>
-      <button class="btn primary" data-action="save-player" data-id="${id}">Salvar</button>
+      <button class="btn primary" data-action="save-player" data-id="${id || ''}">Salvar</button>
     </div>
   </div>`;
   $('#modal').classList.remove('hidden');
@@ -1523,6 +1540,34 @@ function importFormsCSV(text) {
 /* ---------------- ações (cliques) ---------------- */
 
 const actions = {
+  'open-group': el => { location.hash = `g=${el.dataset.id}`; },
+  'go-home': () => { if (location.hash) location.hash = ''; else boot(); },
+  'new-group': () => {
+    const name = (prompt('Nome do novo racha (ex.: Racha do Trabalho):') || '').replace(/\s+/g, ' ').trim();
+    if (!name) return;
+    const slug = normName(name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 20) || 'racha';
+    const g = { id: `${slug}-${uid().slice(0, 4)}`, name, badge: name.toUpperCase().slice(0, 12), createdAt: Date.now() };
+    groups.push(g); saveGroups();
+    location.hash = `g=${g.id}`;
+  },
+  'rename-group': (el, e) => {
+    e.stopPropagation();
+    const g = groups.find(x => x.id === el.dataset.id);
+    const name = (prompt('Novo nome do racha:', g.name) || '').replace(/\s+/g, ' ').trim();
+    if (!name) return;
+    const badge = (prompt('Texto que aparece na lateral do card do jogador (curto):', g.badge || name.toUpperCase().slice(0, 12)) || '').trim();
+    g.name = name; g.badge = (badge || name).toUpperCase().slice(0, 12);
+    saveGroups(); render();
+  },
+  'delete-group': (el, e) => {
+    e.stopPropagation();
+    const g = groups.find(x => x.id === el.dataset.id);
+    if (groups.length === 1) return toast('Precisa existir pelo menos um racha');
+    if (!confirm(`Excluir o racha "${g.name}" e TODOS os dados dele neste aparelho?\n(Exporte um backup antes, se quiser guardar.)`)) return;
+    if (prompt(`Para confirmar, digite o nome do racha: ${g.name}`)?.trim().toLowerCase() !== g.name.toLowerCase()) return toast('Nome não confere, nada foi excluído');
+    localStorage.removeItem(groupKey(g.id));
+    groups = groups.filter(x => x.id !== g.id); saveGroups(); render();
+  },
   tab: el => { state.ui.tab = el.dataset.tab; save(); render(); window.scrollTo(0, 0); },
   'open-profile': el => { state.ui.profile = el.dataset.id; state.ui.tab = 'perfil'; save(); render(); window.scrollTo(0, 0); },
   'go-vote': () => { state.ui.tab = 'votacao'; save(); render(); },
@@ -1672,7 +1717,7 @@ const actions = {
     const d = new Date(state.lastDraw.at);
     const g = state.game, gk = state.lastDraw.gk || [];
     let txt = g ? `⚽ *${g.title || 'Racha'}* — ${fmtGameDate(g)}${g.local ? `\n📍 ${g.local}` : ''}\n`
-      : `⚽ *RACHA NTSEC FC* — ${d.toLocaleDateString('pt-BR')}\n`;
+      : `⚽ *RACHA ${group.name.toUpperCase()}* — ${d.toLocaleDateString('pt-BR')}\n`;
     const goleiros = (state.lastDraw.goleiros || []).map(player).filter(Boolean);
     if (goleiros.length) txt += `\n🧤 *Goleiros:* ${goleiros.map(p => p.name).join(' e ')}\n`;
     state.lastDraw.teams.forEach((ids, i) => {
@@ -1727,13 +1772,13 @@ const actions = {
 
   'export-json': () => {
     const { ui, ...data } = state;
-    download(`racha-ntsec-backup-${today()}.json`, JSON.stringify(data, null, 1));
+    download(`racha-${group.id}-backup-${today()}.json`, JSON.stringify(data, null, 1));
   },
   'import-json': () => $('#file-json').click(),
   'import-csv': () => $('#file-csv').click(),
   reset: () => {
     if (!confirm('Apagar TODOS os dados deste navegador? (Exporte um backup antes!)')) return;
-    const keepSeed = confirm('Recarregar a lista inicial de jogadores e votos do formulário?');
+    const keepSeed = group.seed && confirm('Recarregar a lista inicial de jogadores e votos do formulário?');
     state = defaultState();
     if (keepSeed && window.SEED) applySeed(state, window.SEED);
     save(); render();
@@ -1807,7 +1852,58 @@ const changes = {
 
 /* ---------------- render / eventos ---------------- */
 
+/* ---------------- página inicial: escolher ou criar um racha ---------------- */
+
+function groupSummary(g) {
+  let data = null;
+  try { data = JSON.parse(localStorage.getItem(groupKey(g.id))); } catch { /* sem dados */ }
+  if (!data) return { players: g.seed && window.SEED ? window.SEED.players.length : 0, matches: 0, last: null };
+  const matches = Array.isArray(data.matches) ? data.matches : [];
+  const last = matches.map(m => m.date).sort().pop() || null;
+  return { players: (data.players || []).length, matches: matches.length, last };
+}
+
+function homeView() {
+  return `
+  <h1 class="page-title" style="margin-top:6px">Escolha o racha</h1>
+  <p class="muted" style="margin-top:-4px">Cada racha tem os próprios jogadores, votos, sorteios e jogos.</p>
+  <div class="group-list">
+    ${groups.map(g => {
+      const sm = groupSummary(g);
+      return `
+      <div class="group-card" data-action="open-group" data-id="${g.id}">
+        <div class="group-badge">${esc((g.badge || g.name).slice(0, 2).toUpperCase())}</div>
+        <div class="info">
+          <div class="group-name">${esc(g.name)}</div>
+          <div class="muted small">${sm.players} jogadores · ${sm.matches} racha(s) salvos${sm.last ? ` · último ${fmtDate(sm.last)}` : ''}</div>
+        </div>
+        <button class="btn icon" data-action="rename-group" data-id="${g.id}" title="Renomear">✏️</button>
+        <button class="btn icon" data-action="delete-group" data-id="${g.id}" title="Excluir">🗑️</button>
+      </div>`;
+    }).join('')}
+    <button class="group-card new" data-action="new-group">
+      <div class="group-badge">+</div>
+      <div class="info"><div class="group-name">Criar novo racha</div><div class="muted small">começa vazio: cadastre jogadores ou cole a lista do WhatsApp</div></div>
+    </button>
+  </div>
+  <p class="muted small" style="margin-top:18px">Dica: dentro de um racha, o endereço da página (com <b>#g=…</b>) abre direto nele. Salve nos favoritos ou mande no grupo.</p>`;
+}
+
+function boot() {
+  const m = location.hash.match(/g=([\w-]+)/);
+  group = m ? groups.find(g => g.id === m[1]) || null : null;
+  state = group ? load() : null;
+  document.body.classList.toggle('home', !group);
+  $('#brand-name').textContent = group ? group.name : 'Rachas';
+  document.title = group ? `Racha ${group.name}` : 'Rachas';
+  closeModal();
+  render();
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', boot);
+
 function render() {
+  if (!group) { $('#view').innerHTML = homeView(); return; }
   const tab = views[state.ui.tab] ? state.ui.tab : 'jogadores';
   $$('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   $('#view').innerHTML = views[tab]();
@@ -1888,4 +1984,4 @@ $('#file-photo').addEventListener('change', async e => {
   catch { toast('Não foi possível ler a imagem'); }
 });
 
-render();
+boot();

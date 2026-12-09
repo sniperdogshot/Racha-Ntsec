@@ -7,6 +7,10 @@ App web para organizar o racha: notas, votação, sorteio de times equilibrados,
 Abra o `index.html` no navegador (ou publique no GitHub Pages: *Settings → Pages → Deploy from branch → main / root*).
 Não precisa instalar nada. Os dados ficam salvos no navegador (localStorage).
 
+## Vários rachas
+
+A primeira tela é **Escolha o racha**. Cada racha (grupo) tem os próprios jogadores, votos, sorteios, jogos e rankings, e eles não se misturam. Use “Criar novo racha” para começar outro grupo do zero, e ✏️/🗑️ para renomear ou excluir. Dentro de um racha, “⇄ trocar racha” volta para essa tela. O endereço com `#g=…` abre direto num racha (ex.: `…/Racha-Ntsec/#g=ntsec`). O NTSEC FC mantém todos os dados que já existiam.
+
 ## Abas
 
 - **Jogadores**: cadastro com nome, foto, posição principal e secundária (Goleiro, Lateral, Zagueiro, Volante, Meia, Atacante), ranking por nota e backup. No ✏️ dá para **definir a nota geral** de 1 a 10, e ela vira os pontos para distribuir entre as 8 habilidades (nota × 8; nota 7 = 56 pontos). A média das habilidades é sempre a nota. Mudar a nota escala as habilidades proporcionalmente. Para subir uma habilidade, é preciso tirar ponto de outra, e “Distribuir o que sobra” e “Igualar tudo” ajudam. Sem nota definida, a nota vem da média dos votos, e cada habilidade pode ser ajustada livremente (↺ volta aos votos).
