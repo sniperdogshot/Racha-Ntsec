@@ -67,7 +67,8 @@ function defaultState() {
     votes: {},              // votes[voterKey][playerId] = {nota, attrs:{k:v}, at}
     matches: [],            // rachas salvos: {id, date, title, teams:[[id]]|null, stats:{playerId:{g,a,played}}, createdAt}
     presence: [],           // ids marcados para o sorteio
-    lastDraw: null,         // {teams:[[id]], at}
+    lastDraw: null,         // {teams:[[id]], out, gk, espera, at}
+    game: null,             // lista importada do WhatsApp: {title, date, time, local, valor, pix, players, goleiros, espera, paid}
     ui: { tab: 'jogadores', voter: '', profile: '', matchId: '', period: 'all', nTeams: 2, perTeam: 0, balPos: true, balAttr: true },
   };
 }
@@ -304,10 +305,20 @@ views.sorteio = () => {
   const list = activePlayers().sort(byName);
   const sel = new Set(state.presence);
   const n = state.ui.nTeams, k = state.ui.perTeam || 0;
-  const order = state.presence.filter(id => player(id));
+  const order = drawPool();
+  const gkSet = new Set(gameGoalies());
+  const game = state.game;
+  const paid = new Set(game?.paid || []);
+  const gks = new Set(game?.goleiros || []);
   return `
   <div class="card">
-    <h2>Sorteio de times</h2>
+    <div class="row wrap">
+      <h2 style="margin:0">Sorteio de times</h2><div class="spacer"></div>
+      <button class="btn primary" data-action="import-list">📋 Colar lista do WhatsApp</button>
+    </div>
+  </div>
+  ${game ? gameCard(game) : ''}
+  <div class="card">
     <div class="row wrap">
       <label class="field" style="margin:0"><span>Nº de times</span>
         <select data-change="nTeams">
@@ -326,7 +337,7 @@ views.sorteio = () => {
       <label class="check"><input type="checkbox" data-change="balPos" ${state.ui.balPos ? 'checked' : ''}> Equilibrar posições</label>
       <label class="check"><input type="checkbox" data-change="balAttr" ${state.ui.balAttr ? 'checked' : ''}> Equilibrar habilidades</label>
     </div>
-    <p class="muted small"><b id="presence-count">${sel.size}</b> confirmados · <span id="per-team">${perTeamTxt(sel.size)}</span></p>
+    <p class="muted small"><b id="presence-count">${drawPool().length}</b> de linha${gameGoalies().length ? ` + ${gameGoalies().length} goleiro(s) fixo(s)` : ''} · <span id="per-team">${perTeamTxt(drawPool().length)}</span></p>
     <button class="btn primary big" data-action="draw">⚽ Sortear times</button>
   </div>
 
@@ -343,9 +354,9 @@ views.sorteio = () => {
       ${list.map(p => `
         <label class="prow clickable" data-name="${esc(normName(p.name))}">
           <input type="checkbox" data-change="presence" data-id="${p.id}" ${sel.has(p.id) ? 'checked' : ''}>
-          <span class="arrival muted small" data-arrival="${p.id}">${sel.has(p.id) ? order.indexOf(p.id) + 1 + 'º' : ''}</span>
+          <span class="arrival muted small" data-arrival="${p.id}">${gkSet.has(p.id) ? '🧤' : sel.has(p.id) ? order.indexOf(p.id) + 1 + 'º' : ''}</span>
           ${avatar(p)}
-          <div class="info"><div class="name">${esc(p.name)}</div><div>${posTags(p)}</div></div>
+          <div class="info"><div class="name">${esc(p.name)}${paid.has(p.id) ? ' <span title="Pagou">✅</span>' : ''}</div><div>${gks.has(p.id) ? '<span class="pos gol">GOL</span>' : posTags(p)}</div></div>
           ${notaBadge(R[p.id].nota)}
         </label>`).join('')}
     </div>
@@ -390,6 +401,223 @@ function perTeamTxt(count) {
   return txt;
 }
 
+/* ---------------- lista do WhatsApp ---------------- */
+
+const MONTHS_FULL = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const WEEKDAYS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const fmtGameDate = g => {
+  if (!g.date) return '';
+  const [y, m, d] = g.date.split('-').map(Number);
+  return `${WEEKDAYS[new Date(y, m - 1, d).getDay()]} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}${g.time ? ' às ' + g.time : ''}`;
+};
+
+/**
+ * Lê a lista no formato do grupo:
+ *   Título / data por extenso "14 de dezembro de 2026 às 19:00" / local / *Valor: ...* / *Pix ...: ...*
+ *   "Lista:"  "1 Nome ✅" ...   (✅ = pagou)
+ *   "Goleiros:"  "1- Nome"
+ *   "Lista de Espera:"  "1 - Nome"
+ */
+function parseWhatsList(text) {
+  const out = { title: '', date: '', time: '', local: '', valor: '', pix: '', players: [], goleiros: [], espera: [] };
+  let section = 'head';
+  for (const line of text.replace(/\r/g, '').split('\n')) {
+    const raw = line.replace(/\*/g, '').trim();
+    if (!raw) continue;
+    const n = normName(raw).replace(/[:\s]+$/, '');
+    if (/^(lista de )?espera$/.test(n)) { section = 'espera'; continue; }
+    if (/^goleiros?$/.test(n)) { section = 'goleiros'; continue; }
+    if (/^(lista|lista de jogadores|confirmados|jogadores)$/.test(n)) { section = 'players'; continue; }
+
+    if (section === 'head') {
+      const dm = n.match(/(\d{1,2}) de ([a-z]+)(?: de (\d{4}))?/);
+      const dn = n.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+      if ((dm && MONTHS_FULL.includes(dm[2])) || dn) {
+        const now = new Date();
+        let d, m, y;
+        if (dm && MONTHS_FULL.includes(dm[2])) { d = +dm[1]; m = MONTHS_FULL.indexOf(dm[2]) + 1; y = dm[3] ? +dm[3] : now.getFullYear(); }
+        else { d = +dn[1]; m = +dn[2]; y = dn[3] ? (+dn[3] < 100 ? 2000 + +dn[3] : +dn[3]) : now.getFullYear(); }
+        out.date = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const tm = n.match(/(\d{1,2})\s*(?::|h)\s*(\d{2})?/g);
+        const t = tm && tm.map(x => x.match(/(\d{1,2})\s*(?::|h)\s*(\d{2})?/)).find(x => x && +x[1] < 24 && (x[2] || /h/.test(x[0])));
+        if (t) out.time = `${t[1].padStart(2, '0')}:${t[2] || '00'}`;
+        continue;
+      }
+      if (/^valor/.test(n)) { out.valor = raw.replace(/^[^:]*:\s*/, ''); continue; }
+      if (/^pix/.test(n)) { out.pix = raw.replace(/^pix\s*/i, '').trim(); continue; }
+      if (!out.title) out.title = raw;
+      else if (!out.local) out.local = raw;
+      continue;
+    }
+    const m = raw.match(/^(\d+)\s*[-.)º°:]?\s*(.*)$/);
+    let name = m ? m[2] : raw.replace(/^[-•]\s*/, '');
+    const paid = /[✅✔☑✓]/u.test(name);
+    name = name.replace(/[✅✔☑✓\uFE0F]/gu, '').replace(/\s+/g, ' ').trim();
+    if (name) out[section].push({ name, paid });
+  }
+  out.goleiros = out.goleiros.slice(0, 2);
+  return out;
+}
+
+function levenshtein(a, b) {
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return dp[a.length][b.length];
+}
+
+/** Acha o jogador cadastrado para um nome da lista. how: exato | nome | parecido | novo */
+function matchListName(name, used, fuzzy = true) {
+  const n = normName(name);
+  const pool = state.players.filter(p => !used.has(p.id));
+  const exact = pool.find(p => normName(p.name) === n || (p.aliases || []).includes(n));
+  if (exact) return { id: exact.id, how: 'exato' };
+  const toks = n.replace(/[()]/g, '').split(' ');
+  const byTokens = pool.filter(p => {
+    const pt = normName(p.name).replace(/[()]/g, '').split(' ');
+    return pt[0] === toks[0] && toks.every(t => pt.includes(t));
+  });
+  if (byTokens.length === 1) return { id: byTokens[0].id, how: 'nome' };
+  if (byTokens.length > 1) return { id: byTokens[0].id, how: 'parecido' };
+  if (fuzzy && toks[0].length >= 4) {
+    const close = pool.filter(p => levenshtein(normName(p.name).split(' ')[0], toks[0]) <= 1 && toks.length === 1);
+    if (close.length) return { id: close[0].id, how: 'parecido' };
+  }
+  return { id: '', how: 'novo' };
+}
+
+let importDraft = null;
+
+function openImportModal() {
+  $('#modal').innerHTML = `
+  <div class="box">
+    <h2>Colar lista do WhatsApp</h2>
+    <p class="muted small">Cole a mensagem do grupo do jeito que ela vem: título, data, local, valor, Pix, “Lista:”, “Goleiros:” e “Lista de Espera:”. O ✅ marca quem já pagou.</p>
+    <textarea id="imp-text" rows="14" placeholder="Racha NTsec&#10;segunda-feira, 14 de dezembro de 2026 às 19:00&#10;No Alvo Society&#10;...&#10;Lista:&#10;1 Lucas ✅&#10;2 Gustavo&#10;&#10;Goleiros:&#10;1- Pedao&#10;&#10;Lista de Espera:&#10;1 - Wil"></textarea>
+    <div class="row" style="margin-top:12px">
+      <div class="spacer"></div>
+      <button class="btn" data-action="close-modal">Cancelar</button>
+      <button class="btn primary" data-action="import-parse">Ler lista</button>
+    </div>
+  </div>`;
+  $('#modal').classList.remove('hidden');
+  setTimeout(() => $('#imp-text')?.focus(), 50);
+}
+
+function renderImportPreview() {
+  const g = importDraft;
+  const opts = sel => `<option value="__new" ${!sel ? 'selected' : ''}>➕ Cadastrar como novo</option>` +
+    [...state.players].sort(byName).map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  const tag = { exato: '<span class="imp-tag ok">✓</span>', nome: '<span class="imp-tag ok">✓</span>', parecido: '<span class="imp-tag warn" title="Confira">≈</span>', novo: '<span class="imp-tag new">novo</span>' };
+  const section = (key, title) => g[key].length ? `
+    <h3 style="margin:14px 0 6px">${title} <span class="muted">(${g[key].length})</span></h3>
+    ${g[key].map((it, i) => `
+      <div class="imp-row">
+        <span class="muted small" style="width:22px;text-align:right">${i + 1}</span>
+        <span class="imp-name">${esc(it.name)}${it.paid ? ' ✅' : ''}</span>
+        ${tag[it.how]}
+        <select data-imp="${key}:${i}">${opts(it.id)}</select>
+      </div>`).join('')}` : '';
+  const news = ['players', 'goleiros', 'espera'].reduce((s, k) => s + g[k].filter(x => !x.id).length, 0);
+  $('#modal').innerHTML = `
+  <div class="box">
+    <h2>Conferir lista</h2>
+    <div class="game-info">
+      <b>${esc(g.title || 'Racha')}</b>
+      <span>${fmtGameDate(g) || 'sem data'}${g.local ? ' · ' + esc(g.local) : ''}</span>
+      ${g.valor || g.pix ? `<span class="muted small">${g.valor ? 'Valor: ' + esc(g.valor) : ''}${g.valor && g.pix ? ' · ' : ''}${g.pix ? 'Pix ' + esc(g.pix) : ''}</span>` : ''}
+    </div>
+    <p class="muted small">✓ encontrado · ≈ parecido, confira · novo = será cadastrado. Troque no seletor se o app ligou o nome à pessoa errada. Da próxima vez ele lembra.</p>
+    ${section('players', 'Lista')}
+    ${section('goleiros', 'Goleiros')}
+    ${section('espera', 'Lista de espera')}
+    <div class="row" style="margin-top:16px">
+      <span class="muted small">${news ? `${news} novo(s) jogador(es)` : ''}</span>
+      <div class="spacer"></div>
+      <button class="btn" data-action="import-list">Voltar</button>
+      <button class="btn primary" data-action="import-confirm">Confirmar presença</button>
+    </div>
+  </div>`;
+}
+
+function confirmImport() {
+  const g = importDraft;
+  const ids = { players: [], goleiros: [], espera: [] }, paid = [];
+  for (const key of ['players', 'goleiros', 'espera']) {
+    g[key].forEach((it, i) => {
+      const val = $(`[data-imp="${key}:${i}"]`).value;
+      let p;
+      if (val === '__new') {
+        const name = it.name.replace(/\b\p{Ll}/gu, c => c.toUpperCase());
+        p = state.players.find(x => normName(x.name) === normName(name));
+        if (!p) { p = { id: uid(), name, position: key === 'goleiros' ? 'Goleiro' : '', position2: '', photo: '', active: true }; state.players.push(p); }
+      } else {
+        p = player(val);
+        // lembra o apelido da lista para as próximas vezes
+        const alias = normName(it.name);
+        if (normName(p.name) !== alias) p.aliases = [...new Set([...(p.aliases || []), alias])];
+      }
+      p.active = true;
+      if (!ids[key].includes(p.id)) ids[key].push(p.id);
+      if (it.paid) paid.push(p.id);
+    });
+  }
+  // goleiro não entra duas vezes como jogador de linha
+  ids.players = ids.players.filter(id => !ids.goleiros.includes(id));
+  ids.espera = ids.espera.filter(id => !ids.goleiros.includes(id) && !ids.players.includes(id));
+  state.game = {
+    title: g.title, date: g.date, time: g.time, local: g.local, valor: g.valor, pix: g.pix,
+    players: ids.players, goleiros: ids.goleiros, espera: ids.espera, paid, at: Date.now(),
+  };
+  // presença = só jogadores de linha, na ordem da lista (goleiros ficam fixos, fora do sorteio)
+  state.presence = [...ids.players];
+  state.lastDraw = null;
+  save(); closeModal(); render();
+  toast(`${ids.players.length} de linha · ${ids.goleiros.length} goleiro(s)${ids.espera.length ? ` · ${ids.espera.length} na espera` : ''}`);
+}
+
+function gameCard(g) {
+  const nPaid = (g.paid || []).filter(id => player(id)).length;
+  const total = (g.players || []).length + (g.goleiros || []).length;
+  const espera = (g.espera || []).map(player).filter(Boolean);
+  return `
+  <div class="card game-card">
+    <div class="row">
+      <div style="flex:1;min-width:0">
+        <div class="game-title">${esc(g.title || 'Racha')}</div>
+        <div class="muted small">📅 ${fmtGameDate(g) || 'sem data'}${g.local ? ` · 📍 ${esc(g.local)}` : ''}</div>
+        ${g.valor || g.pix ? `<div class="muted small">💰 ${g.valor ? esc(g.valor) : ''}${g.valor && g.pix ? ' · ' : ''}${g.pix ? 'Pix ' + esc(g.pix) : ''}</div>` : ''}
+      </div>
+      <button class="btn sm" data-action="clear-game" title="Limpar lista">✕</button>
+    </div>
+    <div class="game-nums">
+      <div><b>${(g.players || []).length}</b><span>na lista</span></div>
+      <div><b>${(g.goleiros || []).length}</b><span>goleiro(s)</span></div>
+      <div><b>${nPaid}/${total}</b><span>pagaram</span></div>
+      <div><b>${espera.length}</b><span>na espera</span></div>
+    </div>
+    ${espera.length ? `<div class="chips" style="margin-top:8px">${espera.map((p, i) => `<span class="chip">${i + 1}. ${esc(p.name)}</span>`).join('')}</div>` : ''}
+  </div>`;
+}
+
+/**
+ * Goleiros são fixos (no máximo 2) e NUNCA entram no sorteio: só os jogadores de linha são divididos.
+ * Com lista importada, são os de "Goleiros:"; sem lista, quem está na presença com posição principal Goleiro.
+ */
+function gameGoalies() {
+  if (state.game) return (state.game.goleiros || []).filter(id => player(id)).slice(0, 2);
+  return state.presence.filter(id => player(id)?.position === 'Goleiro').slice(0, 2);
+}
+function drawPool() {
+  const gk = new Set(gameGoalies());
+  return state.presence.filter(id => player(id) && player(id).active !== false && !gk.has(id));
+}
+
+/** posição usada no jogo: quem veio em "Goleiros:" é goleiro naquele racha */
+const gamePos = (p, gk) => gk && gk.includes(p.id) ? 'Goleiro' : p.position;
+const posTagsGame = (p, gk) => gk && gk.includes(p.id) ? '<span class="pos gol">GOL</span>' : posTags(p);
+
 function renderDraw() {
   const d = state.lastDraw;
   if (!d) return '';
@@ -400,18 +628,27 @@ function renderDraw() {
   const maxSize = Math.max(...teams.map(t => t.length));
   const out = (d.out || []).map(player).filter(Boolean);
   const attrOf = (p, k) => R[p.id].attrs[k] ?? R[p.id].nota ?? DEFAULT_NOTA;
+  const gk = d.gk || [];
+  const espera = (d.espera || []).map(player).filter(Boolean);
+  const goleiros = (d.goleiros || []).map(player).filter(Boolean);
   return `
+  ${goleiros.length ? `
+  <div class="card row wrap">
+    <h3 style="margin:0">🧤 Goleiros fixos</h3>
+    <div class="chips">${goleiros.map(p => `<span class="chip">${esc(p.name)}</span>`).join('')}</div>
+    <span class="muted small">não entram no sorteio</span>
+  </div>` : ''}
   <div class="teams">
     ${teams.map((t, i) => {
       const c = TEAM_COLORS[i % TEAM_COLORS.length];
-      const sorted = [...t].sort((a, b) => POSITIONS.indexOf(a.position) - POSITIONS.indexOf(b.position));
+      const sorted = [...t].sort((a, b) => POSITIONS.indexOf(gamePos(a, gk)) - POSITIONS.indexOf(gamePos(b, gk)));
       const total = t.reduce((s, p) => s + (R[p.id].nota ?? DEFAULT_NOTA), 0);
       const lines = { gol: 0, def: 0, mei: 0, ata: 0 };
-      t.forEach(p => { if (p.position) lines[POS_LINE[p.position]]++; });
+      t.forEach(p => { const pos = gamePos(p, gk); if (pos) lines[POS_LINE[pos]]++; });
       return `
       <div class="card team" style="border-top-color:${c.hex}">
         <h3><span style="color:${c.hex}">Time ${c.name}</span><span class="muted small">${t.length} jog.${d.perTeam && t.length < d.perTeam ? ' · incompleto' : ''}</span></h3>
-        <ul>${sorted.map(p => `<li>${avatar(p)}<span style="flex:1">${esc(p.name)}<br>${posTags(p)}</span>${notaBadge(R[p.id].nota)}</li>`).join('')}</ul>
+        <ul>${sorted.map(p => `<li>${avatar(p)}<span style="flex:1">${esc(p.name)}<br>${posTagsGame(p, gk)}</span>${notaBadge(R[p.id].nota)}</li>`).join('')}</ul>
         <div class="foot">
           <div>Média <b>${fmt(means[i], 2)}</b> · Soma ${fmt(total, 1)}</div>
           <div class="team-lines">
@@ -428,6 +665,11 @@ function renderDraw() {
     <h3>⏳ De fora / próximos (${out.length})</h3>
     <div class="chips">${out.map(p => `<span class="chip">${esc(p.name)}</span>`).join('')}</div>
     <p class="muted small" style="margin-bottom:0">Entraram por último na lista de presença.</p>
+  </div>` : ''}
+  ${espera.length ? `
+  <div class="card">
+    <h3>📝 Lista de espera (${espera.length})</h3>
+    <div class="chips">${espera.map((p, i) => `<span class="chip">${i + 1}. ${esc(p.name)}</span>`).join('')}</div>
   </div>` : ''}
   <div class="card row wrap">
     <span>Diferença entre médias: <b>${fmt(diff, 2)}</b></span>
@@ -473,7 +715,7 @@ function matchList() {
         <div class="match-date"><b>${m.date.slice(8, 10)}</b><span>${MONTHS[+m.date.slice(5, 7) - 1]}</span></div>
         <div class="info">
           <div class="name">${esc(m.title)}</div>
-          <div class="muted small">${t.played} jogaram · ${t.g} gols · ${t.a} assist.${m.teams ? ` · ${m.teams.length} times` : ''}</div>
+          <div class="muted small">${m.local ? `📍 ${esc(m.local)} · ` : ''}${t.played} jogaram · ${t.g} gols · ${t.a} assist.${m.teams ? ` · ${m.teams.length} times` : ''}</div>
           ${topP ? `<div class="small">⚽ ${esc(topP.name)} (${top[1].g})</div>` : ''}
         </div>
         <span class="muted">›</span>
@@ -505,7 +747,8 @@ function statRow(p, r = {}) {
 
 function matchEditor(m) {
   const t = matchTotals(m);
-  const inTeams = new Set((m.teams || []).flat());
+  const inTeams = new Set([...(m.teams || []).flat(), ...(m.goleiros || [])]);
+  const goleiros = (m.goleiros || []).map(player).filter(Boolean);
   const others = activePlayers()
     .filter(p => !inTeams.has(p.id))
     .sort((a, b) => (playedIn(m.stats[b.id]) - playedIn(m.stats[a.id])) || byName(a, b));
@@ -526,6 +769,11 @@ function matchEditor(m) {
   </div>
   <input type="search" class="search" placeholder="Buscar jogador..." data-filter=".match-list .prow">
   <div class="match-list">
+    ${goleiros.length ? `
+      <div class="card team" style="border-top-color:var(--gold)">
+        <h3><span>🧤 Goleiros</span></h3>
+        <div class="plist">${goleiros.map(p => statRow(p, m.stats[p.id])).join('')}</div>
+      </div>` : ''}
     ${(m.teams || []).map((ids, i) => {
       const c = TEAM_COLORS[i % TEAM_COLORS.length];
       return `
@@ -1239,6 +1487,7 @@ const actions = {
       if (m.teams) m.teams = m.teams.map(t => t.filter(x => x !== p.id));
     }
     state.presence = state.presence.filter(x => x !== p.id);
+    if (state.game) for (const k of ['players', 'goleiros', 'espera', 'paid']) state.game[k] = (state.game[k] || []).filter(x => x !== p.id);
     if (state.lastDraw) state.lastDraw.teams = state.lastDraw.teams.map(t => t.filter(x => x !== p.id));
     delete state.votes['p:' + p.id];
     save(); closeModal(); render();
@@ -1277,21 +1526,46 @@ const actions = {
     save(); render();
   },
 
+  'import-list': () => { const prev = $('#modal .box') && importDraft ? importDraft.text : ''; openImportModal(); if (prev) $('#imp-text').value = prev; },
+  'import-parse': () => {
+    const text = $('#imp-text').value;
+    const g = parseWhatsList(text);
+    if (!g.players.length && !g.goleiros.length) return toast('Não achei a “Lista:” com os nomes');
+    // 1ª passada: nome exato, apelido salvo ou primeiro nome; 2ª passada: nomes parecidos para quem sobrou
+    const used = new Set();
+    const items = ['players', 'goleiros', 'espera'].flatMap(k => g[k]);
+    for (const fuzzy of [false, true]) for (const it of items) {
+      if (it.id) continue;
+      const r = matchListName(it.name, used, fuzzy);
+      if (r.id || fuzzy) Object.assign(it, r);
+      if (r.id) used.add(r.id);
+    }
+    importDraft = { ...g, text };
+    renderImportPreview();
+  },
+  'import-confirm': () => confirmImport(),
+  'clear-game': () => {
+    if (!confirm('Limpar a lista importada? (a presença marcada continua)')) return;
+    state.game = null; save(); render();
+  },
   'presence-all': () => { state.presence = activePlayers().map(p => p.id); save(); render(); },
   'presence-none': () => { state.presence = []; save(); render(); },
   draw: () => {
     const R = computeRatings();
-    const all = state.presence.filter(id => player(id) && player(id).active !== false);
+    // só jogadores de linha entram; goleiros ficam fixos
+    const all = drawPool();
     const plan = drawPlan(all.length);
-    if (!plan || plan.sizes.length < 2) return toast('Marque jogadores suficientes para pelo menos 2 times');
+    if (!plan || plan.sizes.length < 2) return toast('Marque jogadores de linha suficientes para pelo menos 2 times');
     const playing = all.slice(0, all.length - plan.out);
     const out = all.slice(all.length - plan.out);
     const list = playing.map(id => {
       const p = player(id);
-      return { id, position: p.position, position2: p.position2, nota: R[id].nota ?? DEFAULT_NOTA, attrs: R[id].attrs };
+      // goleiro cadastrado que veio na lista de linha joga na linha: vale a posição secundária
+      const isGkReg = p.position === 'Goleiro';
+      return { id, position: isGkReg ? p.position2 : p.position, position2: isGkReg ? '' : p.position2, nota: R[id].nota ?? DEFAULT_NOTA, attrs: R[id].attrs };
     });
     const sol = balanceTeams(list, plan.sizes, { balPos: state.ui.balPos, balAttr: state.ui.balAttr });
-    state.lastDraw = { teams: sol.ids, out, perTeam: state.ui.perTeam || 0, key: sol.key, at: Date.now() };
+    state.lastDraw = { teams: sol.ids, out, gk: [], goleiros: gameGoalies(), espera: [...(state.game?.espera || [])], perTeam: state.ui.perTeam || 0, key: sol.key, at: Date.now() };
     save();
     $('#draw-result').innerHTML = renderDraw();
     $('#draw-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1299,21 +1573,30 @@ const actions = {
   'copy-teams': () => {
     const R = computeRatings();
     const d = new Date(state.lastDraw.at);
-    let txt = `⚽ *RACHA NTSEC FC* — ${d.toLocaleDateString('pt-BR')}\n`;
+    const g = state.game, gk = state.lastDraw.gk || [];
+    let txt = g ? `⚽ *${g.title || 'Racha'}* — ${fmtGameDate(g)}${g.local ? `\n📍 ${g.local}` : ''}\n`
+      : `⚽ *RACHA NTSEC FC* — ${d.toLocaleDateString('pt-BR')}\n`;
+    const goleiros = (state.lastDraw.goleiros || []).map(player).filter(Boolean);
+    if (goleiros.length) txt += `\n🧤 *Goleiros:* ${goleiros.map(p => p.name).join(' e ')}\n`;
     state.lastDraw.teams.forEach((ids, i) => {
       const c = TEAM_COLORS[i % TEAM_COLORS.length];
-      const ps = ids.map(player).filter(Boolean).sort((a, b) => POSITIONS.indexOf(a.position) - POSITIONS.indexOf(b.position));
+      const ps = ids.map(player).filter(Boolean).sort((a, b) => POSITIONS.indexOf(gamePos(a, gk)) - POSITIONS.indexOf(gamePos(b, gk)));
       txt += `\n${c.emoji} *Time ${c.name}* (média ${fmt(avg(ps.map(p => R[p.id].nota ?? DEFAULT_NOTA)), 1)})\n`;
-      txt += ps.map(p => `• ${p.name}${p.position ? ` (${POS_SHORT[p.position]})` : ''}`).join('\n') + '\n';
+      txt += ps.map(p => { const pos = gamePos(p, gk); return `• ${p.name}${pos ? ` (${POS_SHORT[pos]})` : ''}`; }).join('\n') + '\n';
     });
     const out = (state.lastDraw.out || []).map(player).filter(Boolean);
     if (out.length) txt += `\n⏳ *De fora / próximos*\n${out.map(p => `• ${p.name}`).join('\n')}\n`;
+    const espera = (state.lastDraw.espera || []).map(player).filter(Boolean);
+    if (espera.length) txt += `\n📝 *Lista de espera*\n${espera.map((p, i) => `${i + 1}. ${p.name}`).join('\n')}\n`;
     navigator.clipboard.writeText(txt).then(() => toast('Copiado!'), () => { prompt('Copie o texto:', txt); });
   },
   'draw-to-match': () => {
     const stats = {};
-    for (const id of state.lastDraw.teams.flat()) stats[id] = { g: 0, a: 0, played: true };
-    const m = newMatch({ teams: state.lastDraw.teams.map(t => [...t]), stats });
+    const goleiros = (state.lastDraw.goleiros || []).filter(id => player(id));
+    for (const id of [...state.lastDraw.teams.flat(), ...goleiros]) stats[id] = { g: 0, a: 0, played: true };
+    const g = state.game;
+    const extra = g ? { ...(g.title ? { title: g.title } : {}), ...(g.date ? { date: g.date } : {}), local: g.local || '', time: g.time || '' } : {};
+    const m = newMatch({ teams: state.lastDraw.teams.map(t => [...t]), goleiros, stats, ...extra });
     state.ui.tab = 'rachas';
     save(); render(); window.scrollTo(0, 0);
     toast(`${m.title} criado`);
@@ -1361,12 +1644,13 @@ const actions = {
 };
 
 function updatePresenceInfo() {
-  const order = state.presence.filter(id => player(id));
+  const order = drawPool();
+  const gk = gameGoalies();
   $('#presence-count').textContent = order.length;
   $('#per-team').textContent = perTeamTxt(order.length);
   $$('[data-arrival]').forEach(el => {
     const i = order.indexOf(el.dataset.arrival);
-    el.textContent = i >= 0 ? `${i + 1}º` : '';
+    el.textContent = gk.includes(el.dataset.arrival) ? '🧤' : i >= 0 ? `${i + 1}º` : '';
   });
 }
 

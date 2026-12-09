@@ -11,6 +11,22 @@ Não precisa instalar nada. Os dados ficam salvos no navegador (localStorage).
 
 - **Jogadores**: cadastro com nome, foto, posição principal e secundária (Goleiro, Lateral, Zagueiro, Volante, Meia, Atacante), ranking por nota e backup. No ✏️ dá para ajustar as 8 habilidades de 1 a 10. O valor ajustado vale no lugar da média dos votos, e o ↺ volta a usar os votos.
 - **Votação**: quem vota escolhe o próprio nome e dá nota de 1 a 10 para cada jogador (não vota em si mesmo). Também pode avaliar os atributos (Força, Velocidade, Habilidade, Defesa, Passe, Finalização, Resistência, Garra), mas isso é opcional. A nota final é a média dos votos.
+- **Lista do WhatsApp** (no Sorteio, botão “📋 Colar lista do WhatsApp”): cole a mensagem do grupo como ela vem:
+  ```
+  Racha NTsec
+  segunda-feira, 14 de dezembro de 2026 às 19:00
+  No Alvo Society
+  *Valor: 16 reais*
+  *Pix Lucas:* 859...
+  Lista:
+  1 Lucas ✅
+  2 Gustavo
+  Goleiros:
+  1- Pedao
+  Lista de Espera:
+  1 - Wil
+  ```
+  O app lê o título, a data, a hora, o local, o valor e o Pix. Também lê a lista na ordem de chegada (✅ = pagou), os goleiros e a lista de espera. Cada nome é ligado a um jogador cadastrado (✓ encontrado, ≈ parecido, novo). Na tela de conferência dá para trocar o jogador ligado a cada nome, e o app lembra o apelido para as próximas listas. Ao confirmar, a presença já fica marcada. Os goleiros (no máximo 2) são fixos e **não entram no sorteio**: só os jogadores de linha são divididos, e os goleiros aparecem à parte no resultado, no texto do WhatsApp e no racha. O sorteio, o texto do WhatsApp e o racha criado usam o nome, a data e o local da lista.
 - **Sorteio**: marque quem vai jogar, na ordem de chegada. Escolha o **nº de times**, os **jogadores por time** ou os dois:
   - só nº de times: todos os confirmados são divididos entre os times;
   - só jogadores por time: forma times completos e, se sobrar gente, um time incompleto;

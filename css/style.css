@@ -283,3 +283,26 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 8px; font-si
 @media (max-width: 400px) {
   .pstats { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Lista do WhatsApp */
+textarea {
+  width: 100%; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px;
+  padding: 10px 12px; color: var(--text); font: inherit; font-size: .9rem; resize: vertical; outline: none;
+}
+textarea:focus { border-color: var(--accent); }
+.modal .box:has(.imp-row) { max-width: 560px; }
+.imp-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.imp-row:last-child { border-bottom: 0; }
+.imp-name { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.imp-row select { width: 46%; padding: 6px 8px; font-size: .85rem; }
+.imp-tag { font-size: .75rem; font-weight: 800; padding: 2px 7px; border-radius: 999px; flex: 0 0 auto; }
+.imp-tag.ok { background: var(--accent-dim); color: var(--accent); }
+.imp-tag.warn { background: #4a3a10; color: var(--gold); }
+.imp-tag.new { background: #1f3b5c; color: #bfdbfe; }
+.game-info { display: flex; flex-direction: column; gap: 2px; background: var(--bg2); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+.game-card { border: 1px solid var(--accent-dim); }
+.game-title { font-size: 1.2rem; font-weight: 800; }
+.game-nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; text-align: center; }
+.game-nums div { background: var(--bg2); border-radius: 12px; padding: 8px 4px; }
+.game-nums b { display: block; font-size: 1.25rem; color: var(--accent); }
+.game-nums span { font-size: .75rem; color: var(--muted); }
