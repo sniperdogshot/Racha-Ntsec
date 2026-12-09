@@ -9,7 +9,7 @@ Não precisa instalar nada. Os dados ficam salvos no navegador (localStorage).
 
 ## Abas
 
-- **Jogadores**: cadastro com nome, foto, posição principal e secundária (Goleiro, Lateral, Zagueiro, Volante, Meia, Atacante), ranking por nota e backup. No ✏️ dá para ajustar as 8 habilidades de 1 a 10. O valor ajustado vale no lugar da média dos votos, e o ↺ volta a usar os votos.
+- **Jogadores**: cadastro com nome, foto, posição principal e secundária (Goleiro, Lateral, Zagueiro, Volante, Meia, Atacante), ranking por nota e backup. No ✏️ dá para **definir a nota geral** de 1 a 10, e ela vira os pontos para distribuir entre as 8 habilidades (nota × 8; nota 7 = 56 pontos). A média das habilidades é sempre a nota. Mudar a nota escala as habilidades proporcionalmente. Para subir uma habilidade, é preciso tirar ponto de outra, e “Distribuir o que sobra” e “Igualar tudo” ajudam. Sem nota definida, a nota vem da média dos votos, e cada habilidade pode ser ajustada livremente (↺ volta aos votos).
 - **Votação**: quem vota escolhe o próprio nome e dá nota de 1 a 10 para cada jogador (não vota em si mesmo). Também pode avaliar os atributos (Força, Velocidade, Habilidade, Defesa, Passe, Finalização, Resistência, Garra), mas isso é opcional. A nota final é a média dos votos.
 - **Lista do WhatsApp** (no Sorteio, botão “📋 Colar lista do WhatsApp”): cole a mensagem do grupo como ela vem:
   ```

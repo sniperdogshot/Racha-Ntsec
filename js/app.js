@@ -155,7 +155,12 @@ function computeRatings() {
       if (manual[a.k] != null) { attrs[a.k] = manual[a.k]; attrSrc[a.k] = 'manual'; }
       else { attrs[a.k] = attrsVotes[a.k]; attrSrc[a.k] = attrs[a.k] != null ? 'votos' : null; }
     }
-    out[pid] = { nota: r.notas.length ? avg(r.notas) : null, n: r.notas.length, attrs, attrsVotes, attrSrc, attrVotes };
+    const notaVotes = r.notas.length ? avg(r.notas) : null;
+    const notaManual = player(pid)?.notaManual;
+    out[pid] = {
+      nota: notaManual ?? notaVotes, notaVotes, notaSrc: notaManual != null ? 'manual' : notaVotes != null ? 'votos' : null,
+      n: r.notas.length, attrs, attrsVotes, attrSrc, attrVotes,
+    };
   }
   return out;
 }
@@ -225,7 +230,7 @@ views.jogadores = () => {
         ${avatar(p)}
         <div class="info">
           <div class="name">${esc(p.name)}</div>
-          <div>${posTags(p)} <span class="muted small">${R[p.id].n} voto(s)</span></div>
+          <div>${posTags(p)} <span class="muted small">${R[p.id].notaSrc === 'manual' ? 'nota definida' : `${R[p.id].n} voto(s)`}</span></div>
         </div>
         ${notaBadge(R[p.id].nota)}
         <button class="btn icon" data-action="edit-player" data-id="${p.id}" title="Editar">✏️</button>
@@ -1304,12 +1309,15 @@ function balanceTeams(players, sizes, opts) {
 
 let editingPhoto = null;
 let editingAttrs = {};
+let editingNota = null;   // nota geral definida na mão (null = usa a média dos votos)
+let editingR = null;      // médias dos votos do jogador, para referência no modal
 
 function openPlayerModal(id) {
   const p = id ? player(id) : { id: '', name: '', position: '', position2: '', photo: '', active: true };
   editingPhoto = p.photo || '';
   editingAttrs = { ...(p.attrsManual || {}) };
-  const R = id ? computeRatings()[id] : null;
+  editingNota = p.notaManual ?? null;
+  const R = editingR = id ? computeRatings()[id] : null;
   const posOpts = sel => `<option value="">—</option>` + POSITIONS.map(x => `<option ${x === sel ? 'selected' : ''}>${x}</option>`).join('');
   const images = window.IMAGES || [];
   $('#modal').innerHTML = `
@@ -1328,8 +1336,23 @@ function openPlayerModal(id) {
       </div>
       ${images.length ? `<div class="photo-grid">${images.map(src => `<div class="avatar ${src === editingPhoto ? 'on' : ''}" style="background-image:url('${esc(src)}')" data-action="pick-photo" data-src="${esc(src)}" title="${esc(src)}"></div>`).join('')}</div>` : ''}
     </div>
-    <div class="field"><span>Habilidades (1 a 10)</span>
-      <p class="muted small" style="margin:0 0 4px">Arraste para ajustar. O valor ajustado aqui vale no lugar da média dos votos. ↺ volta a usar os votos.</p>
+    <div class="field skills-box ${editingNota != null ? 'budget-on' : ''}" id="skills-box">
+      <span>Nota geral e habilidades</span>
+      <div class="attr-edit nota-edit">
+        <span><b>Nota geral</b></span>
+        <input type="range" min="1" max="10" step="0.5" value="${editingNota ?? R?.notaVotes ?? 5}" data-nota-input class="${editingNota != null ? '' : 'unset'}">
+        <b id="nota-val">${fmt(editingNota ?? R?.notaVotes)}</b>
+        <span class="attr-src muted small" id="nota-src">${editingNota != null ? 'definida' : R?.notaVotes != null ? 'votos' : '—'}</span>
+        <button class="btn icon" data-action="nota-reset" title="Voltar para a média dos votos">↺</button>
+      </div>
+      <p class="muted small free-hint" style="margin:2px 0 6px">Mexa na nota geral para definir a nota do jogador. Ela vira os pontos que você distribui entre as ${ATTRS.length} habilidades (nota × ${ATTRS.length}).</p>
+      <div class="budget">
+        <div>Pontos: <b id="pts-used">${fmt(attrSum(), 1)}</b> de <b id="pts-total">${fmt(editingNota != null ? editingNota * ATTRS.length : 0, 1)}</b> · <span id="pts-left"></span></div>
+        <div class="row" style="margin-top:6px">
+          <button class="btn sm" data-action="pts-fill">Distribuir o que sobra</button>
+          <button class="btn sm" data-action="pts-even">Igualar tudo</button>
+        </div>
+      </div>
       ${ATTRS.map(a => attrEditRow(a, R)).join('')}
     </div>
     <label class="check" style="margin-bottom:14px"><input type="checkbox" id="f-active" ${p.active !== false ? 'checked' : ''}> Ativo (aparece na votação, sorteio e rachas)</label>
@@ -1341,7 +1364,62 @@ function openPlayerModal(id) {
     </div>
   </div>`;
   $('#modal').classList.remove('hidden');
+  updateBudgetUI();
   setTimeout(() => $('#f-name')?.focus(), 50);
+}
+
+/* ---- pontos de habilidade: nota geral × 8 = total para distribuir ---- */
+const r05 = v => Math.round(v * 2) / 2;
+const clampAttr = v => Math.max(1, Math.min(10, v));
+const attrSum = () => ATTRS.reduce((s, a) => s + (editingAttrs[a.k] ?? 0), 0);
+const budgetTotal = () => editingNota * ATTRS.length;
+
+/** Ajusta de 0,5 em 0,5 até a soma bater exatamente com o total de pontos. */
+function fitBudget() {
+  let diff = r05(budgetTotal() - attrSum());
+  for (let guard = 0; Math.abs(diff) >= 0.5 && guard < 400; guard++) {
+    const step = diff > 0 ? 0.5 : -0.5;
+    // tira de quem tem mais / dá para quem tem menos, para manter o perfil do jogador
+    const order = [...ATTRS].sort((a, b) => step > 0 ? editingAttrs[a.k] - editingAttrs[b.k] : editingAttrs[b.k] - editingAttrs[a.k]);
+    const t = order.find(a => clampAttr(editingAttrs[a.k] + step) !== editingAttrs[a.k]);
+    if (!t) break;
+    editingAttrs[t.k] += step;
+    diff -= step;
+  }
+}
+
+/** Escala as habilidades atuais para o total de pontos da nota (mantém os pontos fortes e fracos). */
+function rescaleToBudget() {
+  for (const a of ATTRS) editingAttrs[a.k] = editingAttrs[a.k] ?? editingR?.attrsVotes[a.k] ?? editingNota;
+  const sum = attrSum();
+  const f = sum ? budgetTotal() / sum : 1;
+  for (const a of ATTRS) editingAttrs[a.k] = clampAttr(r05(editingAttrs[a.k] * f));
+  fitBudget();
+}
+
+function updateBudgetUI() {
+  const box = $('#skills-box');
+  if (!box) return;
+  const on = editingNota != null;
+  box.classList.toggle('budget-on', on);
+  for (const a of ATTRS) {
+    const row = $(`[data-attr-row="${a.k}"]`, box);
+    const manual = editingAttrs[a.k];
+    const voted = editingR?.attrsVotes[a.k] ?? null;
+    const val = manual ?? voted;
+    const input = $('[data-attr-input]', row);
+    if (document.activeElement !== input) input.value = val ?? 5;
+    input.classList.toggle('unset', manual == null);
+    $('[data-attr-val]', row).textContent = fmt(val);
+    $('[data-attr-src]', row).textContent = on ? '' : manual != null ? 'manual' : voted != null ? 'votos' : '—';
+  }
+  if (!on) return;
+  const left = r05(budgetTotal() - attrSum());
+  $('#pts-used').textContent = fmt(attrSum(), 1);
+  $('#pts-total').textContent = fmt(budgetTotal(), 1);
+  const el = $('#pts-left');
+  el.textContent = left > 0 ? `sobram ${fmt(left, 1)}` : left < 0 ? `passou ${fmt(-left, 1)}` : 'tudo distribuído ✓';
+  el.className = left === 0 ? 'ok' : 'warn';
 }
 
 function attrEditRow(a, R) {
@@ -1451,6 +1529,21 @@ const actions = {
   'new-player': () => openPlayerModal(null),
   'edit-player': (el, e) => { e.stopPropagation(); openPlayerModal(el.dataset.id); },
   'close-modal': closeModal,
+  'nota-reset': () => {
+    editingNota = null;
+    const input = $('[data-nota-input]');
+    input.value = editingR?.notaVotes ?? 5;
+    input.classList.add('unset');
+    $('#nota-val').textContent = fmt(editingR?.notaVotes);
+    $('#nota-src').textContent = editingR?.notaVotes != null ? 'votos' : '—';
+    updateBudgetUI();
+  },
+  'pts-fill': () => { if (editingNota != null) { for (const a of ATTRS) editingAttrs[a.k] = editingAttrs[a.k] ?? 1; fitBudget(); updateBudgetUI(); } },
+  'pts-even': () => {
+    if (editingNota == null) return;
+    for (const a of ATTRS) editingAttrs[a.k] = clampAttr(r05(editingNota));
+    fitBudget(); updateBudgetUI();
+  },
   'attr-reset': el => {
     const k = el.dataset.k;
     delete editingAttrs[k];
@@ -1471,7 +1564,11 @@ const actions = {
     const id = el.dataset.id;
     const dup = state.players.find(p => normName(p.name) === normName(name) && p.id !== id);
     if (dup) return toast('Já existe um jogador com esse nome');
-    const data = { name, position: $('#f-pos').value, position2: $('#f-pos2').value, photo: editingPhoto, active: $('#f-active').checked, attrsManual: { ...editingAttrs } };
+    if (editingNota != null) {
+      const left = r05(budgetTotal() - attrSum());
+      if (left !== 0) return toast(left > 0 ? `Distribua os pontos: sobram ${fmt(left, 1)}` : `Passou ${fmt(-left, 1)} pontos do total`);
+    }
+    const data = { name, position: $('#f-pos').value, position2: $('#f-pos2').value, photo: editingPhoto, active: $('#f-active').checked, attrsManual: { ...editingAttrs }, notaManual: editingNota };
     if (data.position2 === data.position) data.position2 = '';
     if (id) Object.assign(player(id), data);
     else state.players.push({ id: uid(), ...data });
@@ -1734,12 +1831,29 @@ document.addEventListener('change', e => {
 // filtro de busca sem redesenhar a tela (e sliders de habilidade no modal)
 document.addEventListener('input', e => {
   const el = e.target;
-  if (el.dataset.attrInput) {
-    const row = el.closest('[data-attr-row]');
-    editingAttrs[el.dataset.attrInput] = +el.value;
+  if (el.dataset.notaInput !== undefined) {
+    const wasOn = editingNota != null;
+    editingNota = +el.value;
     el.classList.remove('unset');
-    $('[data-attr-val]', row).textContent = fmt(+el.value);
-    $('[data-attr-src]', row).textContent = 'manual';
+    $('#nota-val').textContent = fmt(editingNota);
+    $('#nota-src').textContent = 'definida';
+    // ao ligar ou mudar a nota, as habilidades acompanham proporcionalmente
+    rescaleToBudget();
+    if (!wasOn) $('#skills-box').classList.add('budget-on');
+    updateBudgetUI();
+    return;
+  }
+  if (el.dataset.attrInput) {
+    const k = el.dataset.attrInput;
+    let v = +el.value;
+    if (editingNota != null) {
+      // não deixa passar do total de pontos: para subir aqui, tire de outra habilidade
+      const others = attrSum() - (editingAttrs[k] ?? 0);
+      v = clampAttr(Math.min(v, r05(budgetTotal() - others)));
+      el.value = v;
+    }
+    editingAttrs[k] = v;
+    updateBudgetUI();
     return;
   }
   if (!el.dataset.filter) return;

@@ -306,3 +306,13 @@ textarea:focus { border-color: var(--accent); }
 .game-nums div { background: var(--bg2); border-radius: 12px; padding: 8px 4px; }
 .game-nums b { display: block; font-size: 1.25rem; color: var(--accent); }
 .game-nums span { font-size: .75rem; color: var(--muted); }
+
+/* Nota geral + pontos de habilidade */
+.nota-edit { padding: 6px 0 4px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.nota-edit input[type=range] { accent-color: var(--gold); }
+.budget { display: none; background: var(--bg2); border-radius: 12px; padding: 10px 12px; margin: 4px 0 8px; font-size: .9rem; }
+.skills-box.budget-on .budget { display: block; }
+.skills-box.budget-on .free-hint { display: none; }
+.skills-box.budget-on [data-attr-row] [data-action=attr-reset] { visibility: hidden; }
+#pts-left.ok { color: var(--accent); font-weight: 700; }
+#pts-left.warn { color: var(--gold); font-weight: 700; }
