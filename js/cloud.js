@@ -177,10 +177,10 @@ async function cloudOpen() {
   catch (e) {
     console.error('Supabase (leitura):', e);
     setSync('err');
-    setTimeout(() => { if (group === g && !cloud.ready) cloudOpen(); }, 8000);
+    setTimeout(() => { if (group && group.id === g.id && !cloud.ready) cloudOpen(); }, 8000);
     return;
   }
-  if (group !== g) return;
+  if (!group || group.id !== g.id) return; // trocou de racha enquanto baixava
   const flag = cloudFlagKey(g.id);
 
   if (!rows.length) {
