@@ -50,7 +50,7 @@ A primeira tela é **Escolha o racha**. Cada racha (grupo) tem os próprios joga
 
 - A primeira carga do NTSEC FC traz os jogadores e as fotos, **sem notas**. As notas são definidas no ✏️ de cada jogador.
 - *Zerar notas* (em Jogadores → Dados) apaga as notas e as habilidades de todos os jogadores do racha aberto. Jogadores, rachas, gols e assistências continuam.
-- *Exportar/Importar backup* serve para passar os dados para outro aparelho.
+- *Exportar / compartilhar* (em Jogadores) tira a lista em **PDF** (nota, posição e as 8 habilidades), **planilha** (abre no Excel ou Google Planilhas, com jogos, gols e assistências), **texto para o WhatsApp** (ranking das notas) ou **cópia de segurança** (arquivo com tudo, para restaurar depois em *Restaurar cópia de segurança*).
 
 ## Nuvem (Supabase): todo mundo vê as mesmas notas
 

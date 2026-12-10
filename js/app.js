@@ -252,10 +252,11 @@ views.jogadores = () => {
   </div>
 
   <div class="card" style="margin-top:18px">
-    <h3>Dados</h3>
+    <h3>Exportar e cópia de segurança</h3>
     <p class="muted small">${cloud.on
       ? 'Tudo fica salvo na nuvem: quem abrir o link vê e edita as mesmas notas, jogadores e rachas.'
-      : 'Tudo fica salvo neste navegador. Exporte um backup para levar para outro aparelho ou guardar.'}</p>
+      : 'Tudo fica salvo neste navegador. Faça uma cópia de segurança para guardar ou levar para outro aparelho.'}
+      Para mandar a lista para alguém, use <b>Exportar</b>: sai em PDF, planilha ou texto para o WhatsApp.</p>
     ${localStorage.getItem(bkpKey(group.id)) ? `
     <div class="notice">
       <b>Este aparelho tinha dados diferentes dos da nuvem.</b> Eles foram guardados aqui.
@@ -266,10 +267,12 @@ views.jogadores = () => {
       </div>
     </div>` : ''}
     <div class="row wrap">
-      <button class="btn" data-action="export-json">⬇️ Exportar backup</button>
-      <button class="btn" data-action="import-json">⬆️ Importar backup</button>
-      <button class="btn danger" data-action="reset-notes">Zerar notas</button>
-      <button class="btn danger" data-action="reset">Apagar tudo</button>
+      <button class="btn primary" data-action="export-menu">📤 Exportar / compartilhar</button>
+      <button class="btn" data-action="import-json">📥 Restaurar cópia de segurança</button>
+    </div>
+    <div class="row wrap" style="margin-top:10px">
+      <button class="btn sm danger" data-action="reset-notes">Zerar notas</button>
+      <button class="btn sm danger" data-action="reset">Apagar tudo</button>
     </div>
   </div>`;
 };
@@ -1442,6 +1445,147 @@ function download(name, text, type = 'application/json') {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+/* ---------------- exportar: PDF, planilha, texto ---------------- */
+
+function openExportModal() {
+  const opt = (action, icon, title, desc) => `
+    <button class="export-opt" data-action="${action}">
+      <span class="ico">${icon}</span>
+      <span class="txt"><b>${title}</b><span class="muted small">${desc}</span></span>
+    </button>`;
+  $('#modal').innerHTML = `
+  <div class="box">
+    <h2>Exportar</h2>
+    <p class="muted small">Escolha como quer tirar a lista de jogadores de “${esc(group.name)}”.</p>
+    <div class="export-list">
+      ${opt('export-pdf', '📄', 'PDF', 'Lista com nota, posição e as 8 habilidades de cada um. Boa para ver, imprimir ou mandar no grupo.')}
+      ${opt('export-sheet', '📊', 'Planilha (Excel ou Google Planilhas)', 'Uma linha por jogador, com nota, habilidades, jogos, gols e assistências. Dá para ordenar e fazer contas.')}
+      ${opt('export-text', '💬', 'Texto para o WhatsApp', 'Ranking das notas pronto para colar no grupo.')}
+      ${opt('export-json', '💾', 'Cópia de segurança', 'Guarda tudo: jogadores, fotos, notas e rachas. Serve só para restaurar depois aqui no app.')}
+    </div>
+    <div class="row modal-foot"><div class="spacer"></div><button class="btn" data-action="close-modal">Fechar</button></div>
+  </div>`;
+  $('#modal').classList.remove('hidden');
+}
+
+const posText = p => [...new Set([p.position, p.position2].filter(Boolean))].join(' / ') || 'Sem posição';
+const numBR = (n, d = 1) => n == null || isNaN(n) ? '' : Number(n).toFixed(d).replace('.', ',');
+
+// jogadores ativos, das maiores notas para as menores (sem nota no fim, por nome)
+function exportRows() {
+  const R = computeRatings(), T = computeTotals();
+  return activePlayers()
+    .map(p => ({ p, r: R[p.id] || { nota: null, attrs: {} }, t: T[p.id] || { g: 0, a: 0, j: 0 } }))
+    .sort((a, b) => (b.r.nota ?? -1) - (a.r.nota ?? -1) || byName(a.p, b.p));
+}
+
+function exportSheet() {
+  const rows = exportRows();
+  const head = ['#', 'Jogador', 'Posição', 'Posição secundária', 'Nota (0-10)', 'Overall (0-99)', ...ATTRS.map(a => a.l), 'Jogos', 'Gols', 'Assistências'];
+  const lines = rows.map(({ p, r, t }, i) => [
+    r.nota != null ? i + 1 : '', p.name, p.position || '', p.position2 || '',
+    numBR(r.nota), r.nota != null ? Math.round(Math.min(99, r.nota * 10)) : '',
+    ...ATTRS.map(a => numBR(r.attrs?.[a.k])), t.j, t.g, t.a,
+  ]);
+  // ";" e vírgula decimal: é o que o Excel em português espera; o BOM faz os acentos saírem certos
+  const cell = v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const csv = '\uFEFF' + [head, ...lines].map(l => l.map(cell).join(';')).join('\r\n');
+  download(`jogadores-${group.id}-${today()}.csv`, csv, 'text/csv;charset=utf-8');
+  toast('Planilha baixada');
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    if ($(`script[src="${src}"]`)) return resolve();
+    const s = document.createElement('script');
+    s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('sem internet?'));
+    document.head.appendChild(s);
+  });
+}
+
+async function exportPDF() {
+  toast('Gerando PDF…');
+  try {
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+  } catch (e) { return toast('Não foi possível gerar o PDF (sem internet?)'); }
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const rows = exportRows();
+  const withNota = rows.filter(x => x.r.nota != null);
+  const avgNota = withNota.length ? withNota.reduce((s, x) => s + x.r.nota, 0) / withNota.length : null;
+
+  doc.setFillColor(0, 0, 0); doc.rect(0, 0, 297, 24, 'F');
+  doc.setTextColor(198, 244, 50); doc.setFont('helvetica', 'bold'); doc.setFontSize(18);
+  doc.text(`${group.name} · Jogadores`, 12, 15);
+  doc.setTextColor(200, 200, 200); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+  doc.text(`${new Date().toLocaleDateString('pt-BR')} · ${rows.length} jogadores · ${withNota.length} com nota${avgNota != null ? ` · média ${numBR(avgNota)}` : ''}`, 285, 15, { align: 'right' });
+
+  const ABBR = ATTRS.map(a => CARD_ABBR[a.k] || a.l.slice(0, 3).toUpperCase());
+  doc.autoTable({
+    startY: 30,
+    head: [['#', 'Jogador', 'Posição', 'Nota', ...ABBR, 'J', 'G', 'A']],
+    body: rows.map(({ p, r, t }, i) => [
+      r.nota != null ? i + 1 : '–', p.name, posText(p), r.nota != null ? numBR(r.nota) : 'sem nota',
+      ...ATTRS.map(a => numBR(r.attrs?.[a.k]) || '–'), t.j, t.g, t.a,
+    ]),
+    theme: 'grid',
+    styles: { font: 'helvetica', fontSize: 9, cellPadding: 1.8, halign: 'center', valign: 'middle', lineColor: [225, 225, 225], lineWidth: .2 },
+    headStyles: { fillColor: [198, 244, 50], textColor: 0, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [247, 247, 247] },
+    columnStyles: { 1: { halign: 'left', fontStyle: 'bold', cellWidth: 52 }, 2: { halign: 'left', cellWidth: 40 }, 3: { fontStyle: 'bold' } },
+    didParseCell: d => {
+      if (d.section !== 'body' || d.column.index !== 3) return;
+      const n = rows[d.row.index].r.nota;
+      if (n == null) { d.cell.styles.textColor = [150, 150, 150]; d.cell.styles.fontStyle = 'normal'; return; }
+      d.cell.styles.textColor = n >= 8 ? [190, 120, 0] : n >= 6 ? [70, 130, 20] : n >= 4 ? [200, 110, 30] : [200, 50, 50];
+    },
+    didDrawPage: () => {
+      doc.setFontSize(8); doc.setTextColor(140, 140, 140);
+      doc.text('Habilidades de 0 a 10 · FOR Força · VEL Velocidade · HAB Habilidade · DEF Defesa · PAS Passe · FIN Finalização · RES Resistência · GAR Garra · J jogos · G gols · A assistências',
+        12, 203);
+    },
+    margin: { left: 12, right: 12, bottom: 12 },
+  });
+  const name = `jogadores-${group.id}-${today()}.pdf`;
+  // no celular, abre o menu de compartilhar (WhatsApp, salvar em arquivos...); no computador, baixa
+  const file = new File([doc.output('blob')], name, { type: 'application/pdf' });
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: `${group.name} · Jogadores` }); closeModal(); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  doc.save(name);
+  closeModal();
+  toast('PDF baixado');
+}
+
+async function exportText() {
+  const rows = exportRows();
+  const withNota = rows.filter(x => x.r.nota != null);
+  const medal = i => ['🥇', '🥈', '🥉'][i] || `${i + 1}.`;
+  let txt = `⭐ *NOTAS — ${group.name.toUpperCase()}* (${new Date().toLocaleDateString('pt-BR')})\n\n`;
+  // habilidades numa linha embaixo do nome: "FOR 8,5 · VEL 9 · ..." (sem ",0" para ficar curto)
+  const sk = v => v == null ? '–' : Number.isInteger(+v) ? String(+v) : numBR(v);
+  const skills = r => ATTRS.some(a => r.attrs?.[a.k] != null)
+    ? `\n      ${ATTRS.map(a => `${CARD_ABBR[a.k]} ${sk(r.attrs?.[a.k])}`).join(' · ')}` : '';
+  txt += withNota.map((x, i) => `${medal(i)} ${x.p.name} — *${numBR(x.r.nota)}*${x.p.position ? ` (${POS_SHORT[x.p.position] || x.p.position})` : ''}${skills(x.r)}`).join('\n\n');
+  if (withNota.some(x => ATTRS.some(a => x.r.attrs?.[a.k] != null))) {
+    txt += `\n\n_${ATTRS.map(a => `${CARD_ABBR[a.k]} ${a.l}`).join(' · ')}_`;
+  }
+  const sem = rows.filter(x => x.r.nota == null);
+  if (sem.length) txt += `\n\n_Sem nota:_ ${sem.map(x => x.p.name).join(', ')}`;
+  if (!withNota.length) txt = `⭐ *NOTAS — ${group.name.toUpperCase()}*\n\nNinguém tem nota ainda.`;
+  if (matchMedia('(pointer: coarse)').matches && navigator.share) {
+    try { await navigator.share({ text: txt }); closeModal(); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(txt); closeModal(); toast('Copiado! Cole no WhatsApp'); }
+  catch {
+    // sem acesso à área de transferência: mostra o texto para copiar na mão
+    $('#modal .export-list').outerHTML = `<textarea rows="14" readonly onfocus="this.select()">${esc(txt)}</textarea><p class="muted small">Segure no texto, selecione tudo e copie.</p>`;
+  }
+}
+
 /* ---------------- ações (cliques) ---------------- */
 
 const actions = {
@@ -1643,9 +1787,15 @@ const actions = {
     updateMatchSummary();
   },
 
+  'export-menu': openExportModal,
+  'export-pdf': () => exportPDF(),
+  'export-sheet': () => { exportSheet(); closeModal(); },
+  'export-text': () => exportText(),
   'export-json': () => {
     const { ui, ...data } = state;
-    download(`racha-${group.id}-backup-${today()}.json`, JSON.stringify(data, null, 1));
+    download(`copia-de-seguranca-${group.id}-${today()}.json`, JSON.stringify(data, null, 1));
+    closeModal();
+    toast('Cópia de segurança baixada');
   },
   'import-json': () => $('#file-json').click(),
   'reset-notes': () => {
@@ -1863,10 +2013,10 @@ $('#file-json').addEventListener('change', async e => {
   try {
     const data = JSON.parse(await f.text());
     if (!Array.isArray(data.players)) throw new Error('formato inválido');
-    if (!confirm(`Substituir os dados atuais por este backup (${data.players.length} jogadores)?`)) return;
+    if (!confirm(`Restaurar esta cópia de segurança (${data.players.length} jogadores)?\n\nOs dados atuais${cloud.on ? ', para todo mundo,' : ''} serão substituídos pelos do arquivo.`)) return;
     const d = defaultState();
     state = migrate({ ...d, ...data, ui: { ...d.ui, tab: state.ui.tab } });
-    save(); render(); toast('Backup importado');
+    save(); render(); toast('Cópia de segurança restaurada');
   } catch (err) { alert('Arquivo inválido: ' + err.message); }
 });
 
