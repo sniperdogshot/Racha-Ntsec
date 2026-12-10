@@ -318,11 +318,11 @@ views.sorteio = () => {
   <div id="draw-result">${renderDraw()}</div>
 
   <div class="card">
-    <div class="row wrap"><h3 style="margin:0">Quem vai jogar?</h3>
-      <span class="muted small">o número é a ordem de chegada</span><div class="spacer"></div>
+    <div class="row"><h3 style="margin:0">Quem vai jogar?</h3><div class="spacer"></div>
       <button class="btn sm" data-action="presence-all">Todos</button>
       <button class="btn sm" data-action="presence-none">Nenhum</button>
     </div>
+    <p class="muted small" style="margin:6px 0 0">Toque no jogador para marcar. O número é a ordem de chegada.</p>
     <input type="search" class="search" style="margin-top:10px" placeholder="Buscar jogador..." data-filter=".presence-list .prow">
     <div class="plist presence-list">
       ${list.map(p => `
@@ -334,6 +334,10 @@ views.sorteio = () => {
           ${notaBadge(R[p.id].nota)}
         </label>`).join('')}
     </div>
+  </div>
+  <div class="draw-bar">
+    <span><b id="bar-count">${drawPool().length}</b> de linha<br><span class="muted small" id="bar-per-team">${perTeamTxt(drawPool().length)}</span></span>
+    <button class="btn primary" data-action="draw">⚽ Sortear</button>
   </div>`;
 };
 
@@ -469,7 +473,7 @@ function openImportModal() {
     <h2>Colar lista do WhatsApp</h2>
     <p class="muted small">Cole a mensagem do grupo do jeito que ela vem: título, data, local, valor, Pix, “Lista:”, “Goleiros:” e “Lista de Espera:”. O ✅ marca quem já pagou.</p>
     <textarea id="imp-text" rows="14" placeholder="Racha NTsec&#10;segunda-feira, 14 de dezembro de 2026 às 19:00&#10;No Alvo Society&#10;...&#10;Lista:&#10;1 Lucas ✅&#10;2 Gustavo&#10;&#10;Goleiros:&#10;1- Pedao&#10;&#10;Lista de Espera:&#10;1 - Wil"></textarea>
-    <div class="row" style="margin-top:12px">
+    <div class="row modal-foot" style="margin-top:12px">
       <div class="spacer"></div>
       <button class="btn" data-action="close-modal">Cancelar</button>
       <button class="btn primary" data-action="import-parse">Ler lista</button>
@@ -506,7 +510,7 @@ function renderImportPreview() {
     ${section('players', 'Lista')}
     ${section('goleiros', 'Goleiros')}
     ${section('espera', 'Lista de espera')}
-    <div class="row" style="margin-top:16px">
+    <div class="row modal-foot" style="margin-top:16px">
       <span class="muted small">${news ? `${news} novo(s) jogador(es)` : ''}</span>
       <div class="spacer"></div>
       <button class="btn" data-action="import-list">Voltar</button>
@@ -1325,7 +1329,7 @@ function openPlayerModal(id) {
       ${ATTRS.map(a => attrEditRow(a, R)).join('')}
     </div>
     <label class="check" style="margin-bottom:14px"><input type="checkbox" id="f-active" ${p.active !== false ? 'checked' : ''}> Ativo (aparece no sorteio e nos rachas)</label>
-    <div class="row">
+    <div class="row modal-foot">
       ${id ? `<button class="btn danger" data-action="delete-player" data-id="${id}">Excluir</button>` : ''}
       <div class="spacer"></div>
       <button class="btn" data-action="close-modal">Cancelar</button>
@@ -1334,7 +1338,7 @@ function openPlayerModal(id) {
   </div>`;
   $('#modal').classList.remove('hidden');
   updateBudgetUI();
-  setTimeout(() => $('#f-name')?.focus(), 50);
+  if (!id && !matchMedia('(pointer: coarse)').matches) setTimeout(() => $('#f-name')?.focus(), 50);
 }
 
 /* ---- pontos de habilidade: nota geral × 8 = total para distribuir ---- */
@@ -1681,6 +1685,7 @@ function updatePresenceInfo() {
   const gk = gameGoalies();
   $('#presence-count').textContent = order.length;
   $('#per-team').textContent = perTeamTxt(order.length);
+  if ($('#bar-count')) { $('#bar-count').textContent = order.length; $('#bar-per-team').textContent = perTeamTxt(order.length); }
   $$('[data-arrival]').forEach(el => {
     const i = order.indexOf(el.dataset.arrival);
     el.textContent = gk.includes(el.dataset.arrival) ? '🧤' : i >= 0 ? `${i + 1}º` : '';

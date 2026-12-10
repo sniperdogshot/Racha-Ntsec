@@ -7,6 +7,12 @@ App web para organizar o racha: notas definidas pelo organizador, sorteio de tim
 Abra o `index.html` no navegador (ou publique no GitHub Pages: *Settings → Pages → Deploy from branch → main / root*).
 Não precisa instalar nada. Sem nuvem, os dados ficam só no navegador (localStorage). Com o Supabase ligado (veja abaixo), todo mundo que abre o link vê e edita os mesmos dados.
 
+## No celular
+
+- As abas ficam numa barra fixa embaixo. Na aba Sorteio, um botão **Sortear** fica sempre visível enquanto você marca quem vai jogar.
+- A janela de editar jogador sobe de baixo e os botões Salvar e Cancelar ficam sempre à vista.
+- Para usar como app: no Android (Chrome), menu ⋮ → **Adicionar à tela inicial** (ou **Instalar app**); no iPhone (Safari), botão de compartilhar → **Adicionar à Tela de Início**. Abre em tela cheia, com o ícone ⚽.
+
 ## Vários rachas
 
 A primeira tela é **Escolha o racha**. Cada racha (grupo) tem os próprios jogadores, notas, sorteios, jogos e rankings, e eles não se misturam. Use “Criar novo racha” para começar outro grupo do zero, e ✏️/🗑️ para renomear ou excluir. Dentro de um racha, “⇄ trocar racha” volta para essa tela. O endereço com `#g=…` abre direto num racha (ex.: `…/Racha-Ntsec/#g=ntsec`). O NTSEC FC mantém todos os dados que já existiam.
