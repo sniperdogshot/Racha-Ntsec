@@ -213,6 +213,7 @@ async function cloudOpen() {
   state = migrate(s);
   cloud.ready = true;
   saveLocal();
+  cloudSave(); // se a migração mudou algo (ex.: posições antigas), já grava na nuvem
   setSync('ok');
   viewChanged();
 }

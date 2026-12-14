@@ -23,9 +23,19 @@ const saveGroups = () => { saveGroupsLocal(); cloudSaveGroups(); };
 let groups = loadGroups();
 let group = null;   // racha aberto (null = página inicial)
 
-const POSITIONS = ['Goleiro', 'Lateral', 'Zagueiro', 'Volante', 'Meia', 'Atacante'];
-const POS_SHORT = { Goleiro: 'GOL', Lateral: 'LAT', Zagueiro: 'ZAG', Volante: 'VOL', Meia: 'MEI', Atacante: 'ATA' };
-const POS_LINE = { Goleiro: 'gol', Lateral: 'def', Zagueiro: 'def', Volante: 'mei', Meia: 'mei', Atacante: 'ata' };
+const POSITIONS = ['Goleiro', 'Zagueiro', 'Meia', 'Atacante'];
+const POS_SHORT = { Goleiro: 'GOL', Zagueiro: 'ZAG', Meia: 'MEI', Atacante: 'ATA' };
+const POS_LINE = { Goleiro: 'gol', Zagueiro: 'def', Meia: 'mei', Atacante: 'ata' };
+// posições que deixaram de existir: Lateral vira Zagueiro, Volante vira Meia
+const POS_RENAME = { Lateral: 'Zagueiro', Volante: 'Meia' };
+function fixPositions(p) {
+  if (!p) return false;
+  const a = POS_RENAME[p.position] || p.position || '', b = POS_RENAME[p.position2] || p.position2 || '';
+  const b2 = b === a ? '' : b;
+  if (a === (p.position || '') && b2 === (p.position2 || '')) return false;
+  p.position = a; p.position2 = b2;
+  return true;
+}
 
 const ATTRS = [
   { k: 'forca', l: 'Força' },
@@ -131,6 +141,7 @@ function migrate(s) {
     delete s.stats;
   }
   if (s.ui && s.ui.tab === 'partidas') s.ui.tab = 'rachas';
+  for (const p of s.players || []) fixPositions(p);
   return s;
 }
 
@@ -778,10 +789,10 @@ function matchEditor(m) {
 
 // rankings por setor: entra quem tem a posição como principal OU secundária
 const SECTOR_RANKINGS = [
-  { emoji: '🛡️', title: 'Melhores defensores', positions: ['Lateral', 'Zagueiro', 'Volante'], attrs: ['defesa'],
-    desc: 'Laterais, zagueiros e volantes, pela nota de Defesa.' },
-  { emoji: '🎯', title: 'Melhores meias', positions: ['Volante', 'Meia'], attrs: ['passe', 'habilidade'],
-    desc: 'Volantes e meias, pela média de Passe e Habilidade.' },
+  { emoji: '🛡️', title: 'Melhores zagueiros', positions: ['Zagueiro'], attrs: ['defesa'],
+    desc: 'Zagueiros, pela nota de Defesa.' },
+  { emoji: '🎯', title: 'Melhores meias', positions: ['Meia'], attrs: ['passe', 'habilidade'],
+    desc: 'Meias, pela média de Passe e Habilidade.' },
   { emoji: '⚡', title: 'Melhores atacantes', positions: ['Atacante'], attrs: ['finalizacao', 'velocidade'],
     desc: 'Atacantes, pela média de Finalização e Velocidade.' },
 ];
